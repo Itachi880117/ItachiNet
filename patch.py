@@ -8,6 +8,27 @@ def sub(s,old,new):
 def imports(s,names):
     return re.sub(r'(?m)^(package .*\n)',lambda m:m[1]+''.join(f'\nimport {n}' for n in names.split() if f'import {n}\n' not in s),s,count=1)
 
+# Add a real Android string resource so labels follow the selected app language.
+RES=sys.argv[1]+'/V2rayNG/app/src/main/res'
+def ensure_string(directory,name,value):
+    import os
+    os.makedirs(directory,exist_ok=True)
+    path=os.path.join(directory,'strings.xml')
+    if os.path.exists(path):
+        data=open(path,encoding='utf-8').read()
+    else:
+        data='<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n'
+    pattern=rf'<string\s+name=[\"\']{re.escape(name)}[\"\'][^>]*>.*?</string>'
+    entry=f'<string name="{name}">{value}</string>'
+    if re.search(pattern,data,re.S):
+        data=re.sub(pattern,entry,data,count=1,flags=re.S)
+    else:
+        data=re.sub(r'</resources>',f'    {entry}\n</resources>',data,count=1)
+    open(path,'w',encoding='utf-8').write(data)
+
+ensure_string(RES+'/values','home','Home')
+ensure_string(RES+'/values-fa','home','خانه')
+
 # 1) theme: always dark, red accent, crow background
 s=rd('compose/Theme.kt')
 a=s.index('private val DarkColor');z=s.index('// Semantic Colors')
@@ -71,7 +92,7 @@ fun MainBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
                 .clickable { onAction(MainAction.TestCurrentServer) }
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -93,7 +114,7 @@ fun MainBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(26.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.62f))
                 .padding(6.dp)
         ) {
             listOf<Pair<Int, MainDestination?>>(
@@ -101,10 +122,11 @@ fun MainBottomBar(
                 MainDestination.Subscriptions.iconRes to MainDestination.Subscriptions,
                 MainDestination.Settings.iconRes to MainDestination.Settings
             ).forEach { (icon, target) ->
-                val title = if (target == null) "خانه" else stringResource(target.labelRes)
+                val title = if (target == null) stringResource(R.string.home) else stringResource(target.labelRes)
                 val tint = if (target == null) Color(0xFFFF453A) else Color(0xFFA1A1A8)
                 Column(
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
+                        .background(if (target == null) Color(0x33FF453A) else Color.Transparent)
                         .clickable { if (target != null) onNavigate(target) }
                         .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -124,17 +146,30 @@ s=sub(s,'onAction = onAction,\n                    modifier = Modifier\n        
 wr('main/component/MainScreen.kt',s)
 
 # 3) rounded server cards and settings rows
-card='.padding(horizontal = 12.dp, vertical = 4.dp)\n            .clip(RoundedCornerShape(16.dp))\n            .background(MaterialTheme.colorScheme.surfaceContainer)'
+card='.padding(horizontal = 12.dp, vertical = 4.dp)\n            .clip(RoundedCornerShape(16.dp))\n            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.38f))'
 s=rd('main/component/MainServerPager.kt')
 i=s.index('private fun ServerListItem(')
 s=s[:i]+sub(s[i:],'.fillMaxWidth()\n            .height(IntrinsicSize.Min)','.fillMaxWidth()\n            '+card+'\n            .height(IntrinsicSize.Min)')
 wr('main/component/MainServerPager.kt',imports(s,'androidx.compose.foundation.shape.RoundedCornerShape'))
 s=rd('compose/SettingsItem.kt')
 i=s.index('private fun SettingsItemRow(')
-s=s[:i]+sub(s[i:],'.fillMaxWidth()\n            .then(','.fillMaxWidth()\n            '+card+'\n            .then(')
+settings_card='.padding(horizontal = 12.dp, vertical = 4.dp)\n            .clip(RoundedCornerShape(16.dp))\n            .background(MaterialTheme.colorScheme.surfaceContainer)'
+s=s[:i]+sub(s[i:],'.fillMaxWidth()\n            .then(','.fillMaxWidth()\n            '+settings_card+'\n            .then(')
 wr('compose/SettingsItem.kt',imports(s,'androidx.compose.foundation.background androidx.compose.ui.draw.clip androidx.compose.foundation.shape.RoundedCornerShape'))
 
-# 4) remove upstream ad and update links
+# 4) remove the hamburger navigation entry point; its destinations are available in Settings.
+s=rd('main/component/MainTopBar.kt')
+hamburger='''            } else {
+                IconButton(onClick = onMenuClick) {
+                    Icon(painterResource(R.drawable.ic_menu_24dp), contentDescription = stringResource(R.string.acc_open_menu))
+                }
+            }
+'''
+s=sub(s,hamburger,'''            }
+''')
+wr('main/component/MainTopBar.kt',s)
+
+# 5) remove upstream ad and update links
 s=rd('main/component/MainDrawer.kt')
 s=sub(s,'    MainDestination.Promotion,\n','')
 s=sub(s,'    MainDestination.CheckUpdate,\n','')
