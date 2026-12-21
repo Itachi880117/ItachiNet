@@ -1,0 +1,73 @@
+name: Build ItachiNet
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "v2rayNG tag or branch"
+        default: "master"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: me
+
+      - uses: actions/checkout@v4
+        with:
+          repository: 2dust/v2rayNG
+          ref: ${{ inputs.ref }}
+          path: app
+          submodules: recursive
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Build tunnel library
+        working-directory: app
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          bash compile-hevtun.sh
+          mkdir -p V2rayNG/app/libs
+          cp -r libs/. V2rayNG/app/libs/
+
+      - name: Download Xray core
+        working-directory: app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git -C AndroidLibXrayLite fetch --tags --force
+          TAG=$(git -C AndroidLibXrayLite describe --tags --abbrev=0)
+          gh release download "$TAG" -R 2dust/AndroidLibXrayLite -p libv2ray.aar -D V2rayNG/app/libs
+
+      - name: Apply ItachiNet brand
+        working-directory: app/V2rayNG/app
+        run: |
+          sed -i 's/applicationId = "com.v2ray.ang"/applicationId = "net.itachinet.vpn"/' build.gradle.kts
+          grep -q 'net.itachinet.vpn' build.gradle.kts
+          find src/main/res -name strings.xml -exec sed -i -E 's#(<string name="app_name"[^>]*>)[^<]*(</string>)#\1ItachiNet\2#' {} +
+          sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+          mkdir -p src/main/res/drawable-nodpi
+          ICON=$(find "$GITHUB_WORKSPACE/me" -maxdepth 1 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) | head -n 1)
+          test -n "$ICON"
+          convert "$ICON" -resize 512x512^ -gravity center -extent 512x512 src/main/res/drawable-nodpi/itachi_icon.png
+          sed -i -E 's#android:(icon|roundIcon)="@mipmap/[^"]*"#android:\1="@drawable/itachi_icon"#g' src/main/AndroidManifest.xml
+          grep -q 'itachi_icon' src/main/AndroidManifest.xml
+
+      - name: Build APK
+        working-directory: app/V2rayNG
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+          ./gradlew assemblePlaystoreDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ItachiNet-apk
+          path: app/V2rayNG/app/build/outputs/apk/**/*.apk
+          
