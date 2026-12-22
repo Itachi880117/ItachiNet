@@ -182,3 +182,104 @@ s=rd(M)
 s=sub(s,'if (groups.size > 1) {','ServerTypeBar()\n                        if (groups.size > 1) {')
 wr(M,s)
 print('WireGuard category added')
+
+# 6) no hardcoded Persian in other languages; V2Ray / WireGuard only; .conf upload
+B_F='main/component/MainBottomBar.kt'
+s=rd(B_F)
+s=sub(s,'    Column(\n        modifier = modifier','    val fa = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "fa"\n    Column(\n        modifier = modifier')
+s=sub(s,'if (isRunning) "متصل" else "قطع"','if (isRunning) (if (fa) "متصل" else "Connected") else (if (fa) "قطع" else "Disconnected")')
+s=sub(s,'if (target == null) "خانه"','if (target == null) (if (fa) "خانه" else "Home")')
+wr(B_F,s)
+s=rd(P)
+s=sub(s,'private var serverType by','internal var serverType by')
+s=sub(s,'listOf("همه", "V2Ray", "WireGuard")','listOf("V2Ray", "WireGuard")')
+a=s.index('rows = if (serverType == 0)'); z=s.index('selectedGuid = selectedGuid,',a)
+s=s[:a]+'rows = groupState.rows.filter { it.profile.configType != com.v2ray.ang.enums.EConfigType.WIREGUARD },\n        '+s[z:]
+wr(P,s)
+s=rd(M)
+s=sub(s,'ServerTypeBar()\n                        if (groups.size > 1) {','''ServerTypeBar()
+                        if (serverType == 1) {
+                            WireGuardPage(selectedGuid, bottomBarHeight, onAction)
+                        } else {
+                        if (groups.size > 1) {''')
+i=s.index('MainBottomBar(\n                    displayText')
+j=s.rindex('}',0,s.rindex('}',0,i))
+s=s[:j]+'}\n                    '+s[j:]
+wr(M,s)
+wr('main/component/WireGuardPage.kt','''package com.v2ray.ang.ui.mobile.main.component
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.v2ray.ang.enums.EConfigType
+import com.v2ray.ang.handler.AngConfigManager
+import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.ui.mobile.compose.glass
+import com.v2ray.ang.ui.mobile.main.MainAction
+
+private fun loadWireGuard() = MmkvManager.decodeAllServerList().distinct().mapNotNull { id ->
+    MmkvManager.decodeServerConfig(id)?.takeIf { it.configType == EConfigType.WIREGUARD }?.let { id to it.remarks }
+}
+
+@Composable
+internal fun WireGuardPage(selectedGuid: String?, bottom: Dp, onAction: (MainAction) -> Unit) {
+    val context = LocalContext.current
+    val fa = LocalConfiguration.current.locales[0].language == "fa"
+    var list by remember { mutableStateOf(loadWireGuard()) }
+    var failed by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            failed = try {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                AngConfigManager.importBatchConfig(text, "", true).first <= 0
+            } catch (e: Exception) {
+                true
+            }
+            list = loadWireGuard()
+            onAction(MainAction.RefreshGroups)
+        }
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = bottom + 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            Button(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text(if (fa) "افزودن فایل ‎.conf" else "Add .conf file")
+            }
+            if (failed) Text(if (fa) "این فایل خوانده نشد" else "Could not read this file",
+                color = MaterialTheme.colorScheme.error)
+        }
+        items(list, key = { it.first }) { (id, name) ->
+            Row(
+                Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp))
+                    .clickable { onAction(MainAction.SelectServer(id)) }
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(selected = id == selectedGuid, onClick = { onAction(MainAction.SelectServer(id)) })
+                Text(name, Modifier.weight(1f).padding(horizontal = 8.dp))
+                TextButton(onClick = {
+                    MmkvManager.removeServer(id)
+                    list = loadWireGuard()
+                    onAction(MainAction.RefreshGroups)
+                }) { Text(if (fa) "حذف" else "Delete") }
+            }
+        }
+    }
+}
+''')
+print('fixes applied')
