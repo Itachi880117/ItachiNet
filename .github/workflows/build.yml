@@ -4,8 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "v2rayNG tag or branch"
+        description: "v2rayNG tag, branch, or commit"
+        required: true
         default: "c149b06cdcc7b548e83e2146be3cf268db8442b0"
+        type: string
 
 permissions:
   contents: write
@@ -14,11 +16,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout ItachiNet customization
+        uses: actions/checkout@v4
         with:
           path: me
 
-      - uses: actions/checkout@v4
+      - name: Checkout v2rayNG
+        uses: actions/checkout@v4
         with:
           repository: 2dust/v2rayNG
           ref: ${{ inputs.ref }}
@@ -26,14 +30,17 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      - uses: actions/setup-java@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: '21'
 
       - name: Build tunnel library
         working-directory: app
+        shell: bash
         run: |
+          set -euo pipefail
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           bash compile-hevtun.sh
           mkdir -p V2rayNG/app/libs
@@ -43,53 +50,91 @@ jobs:
         working-directory: app
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
+          set -euo pipefail
           git -C AndroidLibXrayLite fetch --tags --force
-          TAG=$(git -C AndroidLibXrayLite describe --tags --abbrev=0)
-          gh release download "$TAG" -R 2dust/AndroidLibXrayLite -p libv2ray.aar -D V2rayNG/app/libs
+          TAG="$(git -C AndroidLibXrayLite describe --tags --abbrev=0)"
+          gh release download "$TAG" \
+            -R 2dust/AndroidLibXrayLite \
+            -p libv2ray.aar \
+            -D V2rayNG/app/libs
 
-      - name: Apply ItachiNet brand
+      - name: Apply ItachiNet branding
         working-directory: app/V2rayNG/app
+        shell: bash
         run: |
+          set -euo pipefail
           sed -i 's/applicationId = "com.v2ray.ang"/applicationId = "net.itachinet.vpn"/' build.gradle.kts
           grep -q 'net.itachinet.vpn' build.gradle.kts
-          find src/main/res -name strings.xml -exec sed -i -E 's#(<string name="app_name"[^>]*>)[^<]*(</string>)#\1ItachiNet\2#' {} +
-          sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+
+          find src/main/res -name strings.xml -exec sed -i -E \
+            's#(<string name="app_name"[^>]*>)[^<]*(</string>)#\1ItachiNet\2#' {} +
+
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq imagemagick
           mkdir -p src/main/res/drawable-nodpi
-          ICON=$(find "$GITHUB_WORKSPACE/me" -maxdepth 1 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) | head -n 1)
-          test -n "$ICON"
-          convert "$ICON" -resize 512x512^ -gravity center -extent 512x512 src/main/res/drawable-nodpi/itachi_icon.png
-          sed -i -E 's#android:(icon|roundIcon)="@mipmap/[^"]*"#android:\1="@drawable/itachi_icon"#g' src/main/AndroidManifest.xml
+          ICON="$(find "$GITHUB_WORKSPACE/me" -maxdepth 1 -type f \
+            \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) | sort | head -n 1)"
+          test -n "$ICON" || { echo 'No PNG/JPG app icon found in the me directory'; exit 1; }
+          convert "$ICON" -resize 512x512^ -gravity center -extent 512x512 \
+            src/main/res/drawable-nodpi/itachi_icon.png
+          sed -i -E 's#android:(icon|roundIcon)="@mipmap/[^"]*"#android:\1="@drawable/itachi_icon"#g' \
+            src/main/AndroidManifest.xml
           grep -q 'itachi_icon' src/main/AndroidManifest.xml
 
-      - name: Permanent signing key
+      - name: Ensure permanent signing key
         working-directory: me
         env:
           PASS: ${{ secrets.SIGN_PASS }}
+        shell: bash
         run: |
-          test ${#PASS} -ge 20 || { echo "SIGN_PASS secret must be at least 20 characters"; exit 1; }
+          set -euo pipefail
+          test "${#PASS}" -ge 20 || {
+            echo 'SIGN_PASS secret must be at least 20 characters'
+            exit 1
+          }
           if [ ! -f itachi.p12 ]; then
-            keytool -genkeypair -keystore itachi.p12 -storetype PKCS12 -alias itachi -keyalg RSA -keysize 2048 -validity 10000 -storepass "$PASS" -keypass "$PASS" -dname "CN=ItachiNet"
+            keytool -genkeypair \
+              -keystore itachi.p12 \
+              -storetype PKCS12 \
+              -alias itachi \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$PASS" \
+              -keypass "$PASS" \
+              -dname 'CN=ItachiNet'
             git config user.name github-actions
             git config user.email github-actions@users.noreply.github.com
             git add itachi.p12
-            git commit -m "Add signing key"
+            git commit -m 'Add ItachiNet signing key'
             git push
           fi
 
-      - name: Apply ItachiNet design
-        run: python3 me/patch.py app
+      - name: Apply ItachiNet UI customizations
+        run: |
+          set -euo pipefail
+          python3 me/patch.py app
 
-      - name: Build APK
+      - name: Build signed APK
         working-directory: app/V2rayNG
         env:
           PASS: ${{ secrets.SIGN_PASS }}
+        shell: bash
         run: |
+          set -euo pipefail
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           chmod +x gradlew
-          ./gradlew assemblePlaystoreRelease -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/me/itachi.p12" -Pandroid.injected.signing.store.password="$PASS" -Pandroid.injected.signing.key.alias=itachi -Pandroid.injected.signing.key.password="$PASS"
+          ./gradlew assemblePlaystoreRelease \
+            -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/me/itachi.p12" \
+            -Pandroid.injected.signing.store.password="$PASS" \
+            -Pandroid.injected.signing.key.alias=itachi \
+            -Pandroid.injected.signing.key.password="$PASS"
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
         with:
           name: ItachiNet-apk
           path: app/V2rayNG/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
