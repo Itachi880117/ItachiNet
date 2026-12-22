@@ -717,3 +717,164 @@ fun Modifier.crowCard(): Modifier {
 s=imports(s,'androidx.compose.runtime.remember')
 wr('compose/Theme.kt',s)
 print('random crows added')
+
+# 15) fewer and slower crows
+s=rd('compose/Theme.kt')
+s=sub(s,'tween(5000, easing = LinearEasing)), label = "t")','tween(10000, easing = LinearEasing)), label = "t")')
+s=sub(s,'sin(time.value * 4f + n * 1.7f)','sin(time.value * 3f + n * 1.7f)')
+a=s.index('val spots = listOf(');z=s.index('onDrawBehind',a)
+s=s[:a]+'val spots = listOf(floatArrayOf(20f, 150f, .5f), floatArrayOf(300f, 360f, .5f), floatArrayOf(120f, 640f, .8f))\n    '+s[z:]
+s=sub(s,'tween(7000, easing = LinearEasing)), label = "w")','tween(14000, easing = LinearEasing)), label = "w")')
+s=sub(s,'List(r.nextInt(2, 5))','List(1)')
+s=sub(s,'r.nextInt(1, 3).toFloat()','1f')
+s=sub(s,'* 9f + c[1]','* 5f + c[1]')
+wr('compose/Theme.kt',s)
+print('calmer crows')
+
+# 16) WireGuard subscription link with remaining traffic and time
+s=rd(W)
+s=sub(s,'private fun dir(c: Context)',r'''private class SubResult(val count: Int, val info: String)
+
+// wireguard://PRIVATEKEY@host:port?publickey=..&address=..#name  ->  .conf text
+private fun linkToConf(link: String): Pair<String, String> {
+    val u = android.net.Uri.parse(link)
+    fun q(k: String) = u.getQueryParameter(k)?.replace(' ', '+')
+    val conf = buildString {
+        appendLine("[Interface]")
+        appendLine("PrivateKey = " + u.userInfo)
+        appendLine("Address = " + (q("address") ?: "10.0.0.2/32"))
+        appendLine("DNS = " + (q("dns") ?: "1.1.1.1"))
+        q("mtu")?.let { appendLine("MTU = $it") }
+        appendLine("[Peer]")
+        appendLine("PublicKey = " + q("publickey"))
+        q("presharedkey")?.let { appendLine("PresharedKey = $it") }
+        appendLine("AllowedIPs = 0.0.0.0/0, ::/0")
+        appendLine("Endpoint = " + u.encodedAuthority!!.substringAfterLast('@'))
+        appendLine("PersistentKeepalive = 25")
+    }
+    return (u.fragment ?: "") to conf
+}
+
+// Accepts a plain .conf, several .conf blocks, wireguard:// links, or any of these in base64.
+private fun parseSub(body: String): List<Pair<String, String>> {
+    var text = body.trim().removePrefix("\uFEFF")
+    if (!text.contains("[Interface]") && !text.contains("://")) {
+        text = String(android.util.Base64.decode(text, android.util.Base64.DEFAULT))
+    }
+    if (text.contains("[Interface]")) {
+        return text.split("[Interface]").drop(1).map { "" to "[Interface]$it" }
+    }
+    return text.lines().map { it.trim() }.filter { it.startsWith("wireguard://") }.map { linkToConf(it) }
+}
+
+private fun usageText(header: String?, fa: Boolean): String {
+    if (header == null) return if (fa) "سرور حجم و زمان را اعلام نکرده" else "No usage info from server"
+    val v = header.split(';').mapNotNull {
+        val p = it.split('=')
+        if (p.size == 2) p[1].trim().toDoubleOrNull()?.let { n -> p[0].trim().lowercase() to n } else null
+    }.toMap()
+    val gb = 1073741824.0
+    val total = v["total"] ?: 0.0
+    val left = (total - (v["upload"] ?: 0.0) - (v["download"] ?: 0.0)).coerceAtLeast(0.0)
+    val traffic = if (total > 0) "%.1f / %.1f GB".format(left / gb, total / gb) else if (fa) "نامحدود" else "Unlimited"
+    val expire = v["expire"] ?: 0.0
+    val seconds = expire - System.currentTimeMillis() / 1000.0
+    val time = if (expire <= 0) (if (fa) "نامحدود" else "Unlimited")
+        else if (seconds <= 0) (if (fa) "تمام شده" else "Expired")
+        else "${kotlin.math.ceil(seconds / 86400).toInt()} " + (if (fa) "روز" else "days")
+    return (if (fa) "حجم باقی‌مانده: " else "Traffic left: ") + traffic + "\n" +
+        (if (fa) "زمان باقی‌مانده: " else "Time left: ") + time
+}
+
+private fun updateSub(c: Context, url: String, fa: Boolean): SubResult {
+    val con = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+    con.connectTimeout = 15000
+    con.readTimeout = 15000
+    con.setRequestProperty("User-Agent", "v2rayNG ItachiNet")
+    try {
+        check(con.responseCode == 200) { "HTTP ${con.responseCode}" }
+        val header = con.getHeaderField("subscription-userinfo")
+        val body = con.inputStream.bufferedReader().readText()
+        val items = parseSub(body).mapIndexed { i, (name, conf) ->
+            val bytes = clean(conf.toByteArray())
+            Config.parse(bytes.inputStream())
+            safeName("sub${i + 1}_$name") to bytes
+        }
+        check(items.isNotEmpty()) { if (fa) "کانفیگ وایرگارد در این لینک نبود" else "No WireGuard config in this link" }
+        // Old files are removed only after the new ones have been read successfully.
+        dir(c).listFiles()?.filter { it.name.matches(Regex("sub[0-9]+_.*")) }?.forEach { it.delete() }
+        items.forEach { (name, bytes) -> File(dir(c), "$name.conf").writeBytes(bytes) }
+        return SubResult(items.size, usageText(header, fa))
+    } finally {
+        con.disconnect()
+    }
+}
+
+@Composable
+private fun SubscriptionBox(fa: Boolean, onUpdated: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("wg_sub", Context.MODE_PRIVATE) }
+    var url by remember { mutableStateOf(prefs.getString("url", "").orEmpty()) }
+    var info by remember { mutableStateOf(prefs.getString("info", "").orEmpty()) }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp).glass(RoundedCornerShape(24.dp)).padding(14.dp)) {
+        OutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), label = { Text(if (fa) "لینک ساب" else "Subscription link") })
+        Button(enabled = !busy && url.isNotBlank(), modifier = Modifier.fillMaxWidth().padding(top = 8.dp), onClick = {
+            busy = true
+            error = ""
+            scope.launch {
+                try {
+                    val link = url.trim()
+                    val result = withContext(Dispatchers.IO) { updateSub(context, link, fa) }
+                    info = result.info
+                    prefs.edit().putString("url", link).putString("info", info).apply()
+                    onUpdated()
+                } catch (e: Exception) {
+                    error = e.message ?: e.javaClass.simpleName
+                }
+                busy = false
+            }
+        }) { Text(if (busy) "…" else if (fa) "دریافت و به‌روزرسانی" else "Update") }
+        if (info.isNotEmpty()) Text(info, Modifier.padding(top = 8.dp))
+        if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+    }
+}
+
+private fun dir(c: Context)''')
+s=sub(s,'error?.let { Text(it, color = MaterialTheme.colorScheme.error) }','error?.let { Text(it, color = MaterialTheme.colorScheme.error) }\n            SubscriptionBox(fa) { list = files(context) }')
+wr(W,s)
+print('WireGuard subscription added')
+
+# 17) minimal buttons: outline or text only, smaller switch and tab bars
+s=rd(W)
+s=sub(s,'Button(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {','OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth().height(40.dp)) {')
+s=sub(s,'Button(enabled = !busy && url.isNotBlank(), modifier = Modifier.fillMaxWidth().padding(top = 8.dp),','TextButton(enabled = !busy && url.isNotBlank(), modifier = Modifier.align(Alignment.End),')
+wr(W,s)
+Q='main/component/QuickPanel.kt'
+wr(Q,sub(rd(Q),'Button(enabled = !busy && state.rows.isNotEmpty(),','TextButton(enabled = !busy && state.rows.isNotEmpty(),'))
+s=rd(B_F)
+s=sub(s,'Modifier.scale(1.3f).semantics','Modifier.semantics')
+s=sub(s,'.padding(horizontal = 20.dp, vertical = 16.dp),','.padding(horizontal = 20.dp, vertical = 12.dp),')
+s=sub(s,'.padding(6.dp)','.padding(4.dp)')
+s=sub(s,'.padding(vertical = 8.dp),','.padding(vertical = 4.dp),')
+wr(B_F,s)
+wr(P,sub(rd(P),'.padding(vertical = 8.dp),\n                contentAlignment','.padding(vertical = 5.dp),\n                contentAlignment'))
+print('minimal buttons')
+
+# 18) one continuous background: see-through top bar and list rows, no divider lines
+C='compose/Components.kt'
+s=rd(C)
+clear='androidx.compose.ui.graphics.Color.Transparent'
+s=sub(s,'containerColor = MaterialTheme.colorScheme.surface,\n                titleContentColor',f'containerColor = {clear},\n                scrolledContainerColor = {clear},\n                titleContentColor')
+for name in ('fun ReorderableListItem(','fun ReorderableGridItem('):
+    i=s.index(name)
+    s=s[:i]+sub(s[i:],'Surface(\n',f'Surface(\n        color = {clear},\n        contentColor = MaterialTheme.colorScheme.onSurface,\n')
+wr(C,s)
+s=rd(P)
+assert 'ItemDivider()\n' in s
+wr(P,s.replace('ItemDivider()\n','\n'))
+print('one background')
