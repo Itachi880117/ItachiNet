@@ -1222,3 +1222,88 @@ s=s[:a]+'''    val fastest: @Composable () -> Unit = {
 '''
 wr(Q,imports(s,'androidx.compose.foundation.background androidx.compose.ui.draw.clip'))
 print('usage card widened')
+
+# 24) solid red "Add .conf" button; ask the subscription as several clients and keep the fullest answer
+s=rd(W)
+s,n=re.subn(r'OutlinedButton\((onClick = \{ picker\.launch[^\n]*)\) \{\n',
+    lambda m:'androidx.compose.material3.Button('+m[1]+', colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFD7192A), contentColor = androidx.compose.ui.graphics.Color.White)) {\n',s)
+assert n==1,'conf button'
+a=s.index('    val con = java.net.URL(sub.getString("url"))')
+end='val header = con.getHeaderField("subscription-userinfo")\n'
+z=s.index(end,a)+len(end)
+s=s[:a]+'    val (header, body) = fetchSub(sub.getString("url"))\n    try {\n'+s[z:]
+s=sub(s,'parseSub(con.inputStream.bufferedReader().readText())','parseSub(body)')
+s=sub(s,'        con.disconnect()\n','')
+s=sub(s,'private fun updateSub(',r'''// Some panels send a different list to each client, so try a few and keep the biggest.
+private fun fetchSub(url: String): Pair<String?, String> {
+    var best: Pair<String?, String>? = null
+    var most = -1
+    var failure: Exception? = null
+    for (agent in listOf("v2rayNG ItachiNet", "WireGuard", "Hiddify")) {
+        try {
+            val con = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            con.connectTimeout = 15000
+            con.readTimeout = 15000
+            con.setRequestProperty("User-Agent", agent)
+            try {
+                check(con.responseCode == 200) { "HTTP ${con.responseCode}" }
+                val header = con.getHeaderField("subscription-userinfo")
+                val body = con.inputStream.bufferedReader().readText()
+                val count = runCatching {
+                    parseSub(body).count {
+                        it.second.startsWith("[") || it.second.startsWith("wireguard://") || it.second.startsWith("wg://")
+                    }
+                }.getOrDefault(0)
+                if (count > most) {
+                    most = count
+                    best = header to body
+                }
+            } finally {
+                con.disconnect()
+            }
+        } catch (e: Exception) {
+            failure = e
+        }
+    }
+    return best ?: throw failure!!
+}
+
+private fun updateSub(''')
+wr(W,s)
+print('conf button and fuller subscription')
+
+# 25) solid red "Fastest" button; solid bottom bar with small flying crows
+s=rd(Q)
+assert s.count('TextButton(enabled = !busy')==1,'fastest button'
+wr(Q,s.replace('TextButton(enabled = !busy','androidx.compose.material3.Button(colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFD7192A), contentColor = androidx.compose.ui.graphics.Color.White), enabled = !busy'))
+s=sub(rd(B_F),'.background(Color(0xF217151B))','.barCrows()')
+s+=r'''
+private const val BAR_CROW = "M8 70L30 62C34 52 50 50 60 60C68 64 76 66 84 68C86 44 100 22 130 4L126 18L144 8L134 26L154 20L138 38L156 36L134 52L148 54C136 64 128 70 122 74C134 76 146 78 156 80L192 76L182 86L196 94L178 94L186 106L150 96C134 102 116 106 98 104C76 102 60 92 48 80C42 76 36 76 32 74Z"
+
+// Opaque red bar with nine small crows flying to the left. Only the drawing is repeated, not the layout.
+@Composable
+private fun Modifier.barCrows(): Modifier {
+    val crow = remember { PathParser().parsePathString(BAR_CROW).toPath() }
+    val time = rememberInfiniteTransition(label = "crows").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(14000, easing = LinearEasing)), label = "time")
+    return drawBehind {
+        drawRect(Brush.horizontalGradient(listOf(Color(0xFF2A080E), Color(0xFF741420), Color(0xFF2A080E))))
+        val t = time.value
+        for (i in 0 until 9) {
+            val speed = 1 + i % 3
+            val way = (i * 0.137f + t * speed) % 1f
+            val x = (1f - way) * (size.width + 60.dp.toPx()) - 30.dp.toPx()
+            val y = size.height * (0.05f + (i * 0.31f) % 0.7f)
+            val k = (13 + i % 4 * 4).dp.toPx() / 200f
+            val flap = 0.7f + 0.3f * kotlin.math.sin((t * 28 + i * 0.17f) * 6.2832f)
+            withTransform({
+                translate(x, y)
+                scale(k, k, pivot = Offset.Zero)
+                scale(1f, flap, pivot = Offset(100f, 75f))
+            }) { drawPath(crow, Color.Black) }
+        }
+    }
+}
+'''
+wr(B_F,imports(s,' '.join('androidx.compose.'+x for x in 'animation.core.LinearEasing animation.core.animateFloat animation.core.infiniteRepeatable animation.core.rememberInfiniteTransition animation.core.tween runtime.Composable runtime.remember ui.draw.drawBehind ui.geometry.Offset ui.graphics.Brush ui.graphics.drawscope.withTransform ui.graphics.vector.PathParser'.split())))
+print('fastest button and crow bar')
