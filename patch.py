@@ -1151,11 +1151,16 @@ s=sub(s,'.clip(CircleShape)\n            .background(Color(0xF217151B))\n       
     '.clip(RoundedCornerShape(32.dp))\n            .background(Color(0xF217151B))\n            .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(32.dp))')
 wr(B_F,s)
 s=rd(M)
-s,n=re.subn(r'\bval groups\b(?=\s*(by|=|:))','val allGroups',s)
-assert n==1,f'groups declaration found {n} times'
-s=sub(s,'    val latestGroups by rememberUpdatedState(groups)','''    // Without any subscription keep every group, so manual configs stay reachable.
-    val groups = allGroups.filter { !MmkvManager.decodeSubscription(it.id)?.url.isNullOrBlank() }.ifEmpty { allGroups }
-    val latestGroups by rememberUpdatedState(groups)''')
+found=list(re.finditer(r'(?m)^([ \t]*)val groups\b(?=\s*(?:by|=|:)).*\n',s))
+assert len(found)==1,f'groups declaration found {len(found)} times'
+m=found[0]
+# end of the declaration = next line with the same indentation
+nxt=re.compile(rf'(?m)^{m[1]}(?![ \t)\]}}.?\n])').search(s,m.end())
+assert nxt,'end of groups declaration not found'
+# Without any subscription keep every group, so manual configs stay reachable.
+new=(m[1]+'val groups = allGroups.filter { !MmkvManager.decodeSubscription(it.id)?.url.isNullOrBlank() }\n'
+     +m[1]+'    .ifEmpty { allGroups }\n')
+s=s[:m.start()]+m[0].replace('val groups','val allGroups',1)+s[m.end():nxt.start()]+new+s[nxt.start():]
 wr(M,imports(s,'com.v2ray.ang.handler.MmkvManager'))
 print('IP line and default group fixed')
 
