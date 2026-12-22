@@ -148,3 +148,37 @@ s=sub(s,'    MainDestination.Promotion,\n','')
 s=sub(s,'    MainDestination.CheckUpdate,\n','')
 wr('main/component/MainDrawer.kt',s)
 print('ItachiNet design applied')
+
+# 5) WireGuard as its own category
+P='main/component/MainServerPager.kt'
+s=rd(P)
+s=sub(s,'rows = groupState.rows,','''rows = if (serverType == 0) groupState.rows else groupState.rows.filter {
+            (it.profile.configType == com.v2ray.ang.enums.EConfigType.WIREGUARD) == (serverType == 2)
+        },''')
+s=sub(s,'canReorder = canReorder,\n','canReorder = canReorder && serverType == 0,\n')
+s+='''
+private var serverType by androidx.compose.runtime.mutableIntStateOf(0)
+
+@Composable
+internal fun ServerTypeBar() {
+    androidx.compose.foundation.layout.Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).glass(CircleShape).padding(4.dp)
+    ) {
+        listOf("همه", "V2Ray", "WireGuard").forEachIndexed { i, title ->
+            Box(
+                Modifier.weight(1f).clip(CircleShape)
+                    .background(if (serverType == i) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable { serverType = i }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) { Text(title, style = MaterialTheme.typography.labelLarge) }
+        }
+    }
+}
+'''
+wr(P,imports(s,'androidx.compose.runtime.getValue androidx.compose.runtime.setValue'))
+M='main/component/MainScreen.kt'
+s=rd(M)
+s=sub(s,'if (groups.size > 1) {','ServerTypeBar()\n                        if (groups.size > 1) {')
+wr(M,s)
+print('WireGuard category added')
