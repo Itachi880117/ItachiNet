@@ -8,27 +8,6 @@ def sub(s,old,new):
 def imports(s,names):
     return re.sub(r'(?m)^(package .*\n)',lambda m:m[1]+''.join(f'\nimport {n}' for n in names.split() if f'import {n}\n' not in s),s,count=1)
 
-# Add a real Android string resource so labels follow the selected app language.
-RES=sys.argv[1]+'/V2rayNG/app/src/main/res'
-def ensure_string(directory,name,value):
-    import os
-    os.makedirs(directory,exist_ok=True)
-    path=os.path.join(directory,'strings.xml')
-    if os.path.exists(path):
-        data=open(path,encoding='utf-8').read()
-    else:
-        data='<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n'
-    pattern=rf'<string\s+name=[\"\']{re.escape(name)}[\"\'][^>]*>.*?</string>'
-    entry=f'<string name="{name}">{value}</string>'
-    if re.search(pattern,data,re.S):
-        data=re.sub(pattern,entry,data,count=1,flags=re.S)
-    else:
-        data=re.sub(r'</resources>',f'    {entry}\n</resources>',data,count=1)
-    open(path,'w',encoding='utf-8').write(data)
-
-ensure_string(RES+'/values','home','Home')
-ensure_string(RES+'/values-fa','home','خانه')
-
 # 1) theme: always dark, red accent, crow background
 s=rd('compose/Theme.kt')
 a=s.index('private val DarkColor');z=s.index('// Semantic Colors')
@@ -65,10 +44,16 @@ private fun Modifier.crowBackground(): Modifier = drawWithCache {
     }
 }
 '''
-s=imports(s,'androidx.compose.ui.draw.drawWithCache androidx.compose.ui.geometry.Offset androidx.compose.ui.graphics.Brush androidx.compose.ui.graphics.drawscope.withTransform androidx.compose.ui.graphics.vector.PathParser')
+s+='''
+// Liquid Glass look: tinted translucent fill with a bright top edge. No live blur, so lists stay smooth.
+fun Modifier.glass(shape: Shape): Modifier = clip(shape)
+    .background(Brush.verticalGradient(listOf(Color(0xCC3A3641), Color(0xB81A181F))))
+    .border(1.dp, Brush.verticalGradient(listOf(Color(0x73FFFFFF), Color(0x12FFFFFF), Color(0x30FFFFFF))), shape)
+'''
+s=imports(s,'androidx.compose.ui.draw.clip androidx.compose.foundation.background androidx.compose.foundation.border androidx.compose.ui.graphics.Shape androidx.compose.ui.unit.dp androidx.compose.ui.draw.drawWithCache androidx.compose.ui.geometry.Offset androidx.compose.ui.graphics.Brush androidx.compose.ui.graphics.drawscope.withTransform androidx.compose.ui.graphics.vector.PathParser')
 wr('compose/Theme.kt',s)
 
-# 2) Opaque connection controls + iOS-inspired tab bar with a detailed crow connect button
+# 2) iOS style connect card + tab bar
 s=rd('main/component/MainBottomBar.kt')
 i=s.index('/**\n * Connection status bar')
 s=s[:i]+'''@Composable
@@ -86,34 +71,36 @@ fun MainBottomBar(
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .glass(RoundedCornerShape(30.dp))
                 .clickable { onAction(MainAction.TestCurrentServer) }
-                .padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = displayText,
-                modifier = Modifier.weight(1f).padding(end = 10.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            CrowConnectButton(
-                isRunning = isRunning,
-                onClick = { onAction(MainAction.ToggleService) }
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(if (isRunning) "متصل" else "قطع", style = MaterialTheme.typography.headlineSmall)
+                Text(displayText, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            val label = stringResource(if (isRunning) R.string.acc_stop else R.string.acc_start)
+            Switch(
+                checked = isRunning,
+                onCheckedChange = { onAction(MainAction.ToggleService) },
+                modifier = Modifier.scale(1.3f).semantics { contentDescription = label },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White, checkedTrackColor = Color(0xFFD7192A),
+                    uncheckedThumbColor = Color.White, uncheckedTrackColor = Color(0xFF48484F),
+                    uncheckedBorderColor = Color.Transparent)
             )
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(25.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .glass(CircleShape)
                 .padding(6.dp)
         ) {
             listOf<Pair<Int, MainDestination?>>(
@@ -121,12 +108,11 @@ fun MainBottomBar(
                 MainDestination.Subscriptions.iconRes to MainDestination.Subscriptions,
                 MainDestination.Settings.iconRes to MainDestination.Settings
             ).forEach { (icon, target) ->
-                val title = if (target == null) stringResource(R.string.home) else stringResource(target.labelRes)
-                val selected = target == null
-                val tint = if (selected) Color(0xFFFF625B) else Color(0xFFA1A1A8)
+                val title = if (target == null) "خانه" else stringResource(target.labelRes)
+                val tint = if (target == null) Color(0xFFFF453A) else Color(0xFFA1A1A8)
                 Column(
-                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(19.dp))
-                        .background(if (selected) Color(0xFF3A171D) else Color.Transparent)
+                    modifier = Modifier.weight(1f).clip(CircleShape)
+                        .background(if (target == null) Color(0x26FFFFFF) else Color.Transparent)
                         .clickable { if (target != null) onNavigate(target) }
                         .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -138,86 +124,25 @@ fun MainBottomBar(
         }
     }
 }
-
-@Composable
-private fun CrowConnectButton(isRunning: Boolean, onClick: () -> Unit) {
-    val accessibleLabel = stringResource(if (isRunning) R.string.acc_stop else R.string.acc_start)
-    Canvas(
-        modifier = Modifier
-            .size(76.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = accessibleLabel }
-    ) {
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val radius = size.minDimension / 2f
-        val accent = if (isRunning) Color(0xFFFF514B) else Color(0xFF9D1827)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(accent.copy(alpha = 0.42f), Color(0xFF241016), Color(0xFF101014)),
-                center = center,
-                radius = radius
-            )
-        )
-        drawCircle(color = accent.copy(alpha = 0.9f), radius = radius - 1.dp.toPx(), style = Stroke(width = 1.4.dp.toPx()))
-        drawArc(
-            color = Color.White.copy(alpha = 0.20f), startAngle = 205f, sweepAngle = 130f,
-            useCenter = false, topLeft = Offset(radius * 0.18f, radius * 0.18f),
-            size = Size(radius * 1.64f, radius * 1.64f), style = Stroke(width = 1.dp.toPx())
-        )
-        val bird = Path().apply {
-            moveTo(size.width * 0.19f, size.height * 0.59f)
-            cubicTo(size.width * 0.31f, size.height * 0.48f, size.width * 0.36f, size.height * 0.30f, size.width * 0.59f, size.height * 0.25f)
-            lineTo(size.width * 0.53f, size.height * 0.39f)
-            lineTo(size.width * 0.78f, size.height * 0.34f)
-            lineTo(size.width * 0.64f, size.height * 0.48f)
-            lineTo(size.width * 0.84f, size.height * 0.50f)
-            lineTo(size.width * 0.62f, size.height * 0.57f)
-            cubicTo(size.width * 0.56f, size.height * 0.73f, size.width * 0.38f, size.height * 0.78f, size.width * 0.25f, size.height * 0.68f)
-            lineTo(size.width * 0.12f, size.height * 0.73f)
-            lineTo(size.width * 0.19f, size.height * 0.59f)
-            close()
-        }
-        drawPath(
-            path = bird,
-            brush = Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFB9B9C2), accent), start = Offset(0f, 0f), end = Offset(size.width, size.height))
-        )
-        drawCircle(color = Color(0xFF151116), radius = size.width * 0.018f, center = Offset(size.width * 0.56f, size.height * 0.39f))
-        drawLine(accent.copy(alpha = 0.85f), Offset(size.width * 0.20f, size.height * 0.78f), Offset(size.width * 0.70f, size.height * 0.78f), strokeWidth = 1.2.dp.toPx())
-    }
-}
 '''
-s=imports(s,' '.join('androidx.compose.'+x for x in 'foundation.Canvas foundation.background foundation.clickable foundation.layout.Arrangement foundation.layout.Column foundation.layout.Row foundation.layout.WindowInsets foundation.layout.fillMaxWidth foundation.layout.navigationBars foundation.layout.padding foundation.layout.size foundation.layout.widthIn foundation.layout.windowInsetsPadding foundation.shape.CircleShape foundation.shape.RoundedCornerShape material3.Icon material3.MaterialTheme material3.Text runtime.Composable ui.Alignment ui.Modifier ui.draw.clip ui.graphics.Brush ui.graphics.Color ui.graphics.Path ui.graphics.StrokeCap ui.graphics.drawscope.Stroke ui.geometry.Offset ui.geometry.Size ui.res.painterResource ui.res.stringResource ui.semantics.contentDescription ui.semantics.semantics ui.text.style.TextOverflow ui.unit.dp'.split()))
-wr('main/component/MainBottomBar.kt',s)
+s=imports(s,' '.join('androidx.compose.'+x for x in 'foundation.layout.Arrangement foundation.layout.Column foundation.layout.Row foundation.shape.RoundedCornerShape material3.Switch material3.SwitchDefaults ui.draw.scale ui.draw.clip foundation.background foundation.clickable'.split()+['foundation.shape.CircleShape']))
+wr('main/component/MainBottomBar.kt',imports(s,'com.v2ray.ang.ui.mobile.compose.glass'))
 s=rd('main/component/MainScreen.kt')
 s=sub(s,'onAction = onAction,\n                    modifier = Modifier\n                        .align(Alignment.BottomCenter)','onAction = onAction,\n                    onNavigate = onNavigate,\n                    modifier = Modifier\n                        .align(Alignment.BottomCenter)')
 wr('main/component/MainScreen.kt',s)
 
 # 3) rounded server cards and settings rows
-card='.padding(horizontal = 12.dp, vertical = 4.dp)\n            .clip(RoundedCornerShape(16.dp))\n            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.34f))'
+card='.padding(horizontal = 12.dp, vertical = 4.dp)\n            .glass(RoundedCornerShape(24.dp))'
 s=rd('main/component/MainServerPager.kt')
 i=s.index('private fun ServerListItem(')
 s=s[:i]+sub(s[i:],'.fillMaxWidth()\n            .height(IntrinsicSize.Min)','.fillMaxWidth()\n            '+card+'\n            .height(IntrinsicSize.Min)')
-wr('main/component/MainServerPager.kt',imports(s,'androidx.compose.foundation.shape.RoundedCornerShape'))
+wr('main/component/MainServerPager.kt',imports(s,'androidx.compose.foundation.shape.RoundedCornerShape com.v2ray.ang.ui.mobile.compose.glass'))
 s=rd('compose/SettingsItem.kt')
 i=s.index('private fun SettingsItemRow(')
-settings_card='.padding(horizontal = 12.dp, vertical = 4.dp)\n            .clip(RoundedCornerShape(16.dp))\n            .background(MaterialTheme.colorScheme.surfaceContainer)'
-s=s[:i]+sub(s[i:],'.fillMaxWidth()\n            .then(','.fillMaxWidth()\n            '+settings_card+'\n            .then(')
-wr('compose/SettingsItem.kt',imports(s,'androidx.compose.foundation.background androidx.compose.ui.draw.clip androidx.compose.foundation.shape.RoundedCornerShape'))
+s=s[:i]+sub(s[i:],'.fillMaxWidth()\n            .then(','.fillMaxWidth()\n            '+card+'\n            .then(')
+wr('compose/SettingsItem.kt',imports(s,'androidx.compose.foundation.background androidx.compose.ui.draw.clip androidx.compose.foundation.shape.RoundedCornerShape com.v2ray.ang.ui.mobile.compose.glass'))
 
-# 4) remove the hamburger navigation entry point; its destinations are available in Settings.
-s=rd('main/component/MainTopBar.kt')
-hamburger='''            } else {
-                IconButton(onClick = onMenuClick) {
-                    Icon(painterResource(R.drawable.ic_menu_24dp), contentDescription = stringResource(R.string.acc_open_menu))
-                }
-            }
-'''
-s=sub(s,hamburger,'''            }
-''')
-wr('main/component/MainTopBar.kt',s)
-
-# 5) remove upstream ad and update links
+# 4) remove upstream ad and update links
 s=rd('main/component/MainDrawer.kt')
 s=sub(s,'    MainDestination.Promotion,\n','')
 s=sub(s,'    MainDestination.CheckUpdate,\n','')
