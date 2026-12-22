@@ -398,3 +398,172 @@ s=sub(s,'    val latestGroups by rememberUpdatedState(groups)','''    LaunchedEf
     val latestGroups by rememberUpdatedState(groups)''')
 wr(M,s)
 print('auto update added')
+
+# 9) official WireGuard engine for the WireGuard tab
+G=sys.argv[1]+'/V2rayNG/app/build.gradle.kts'
+open(G,'a',encoding='utf-8').write('\ndependencies {\n    implementation("com.wireguard.android:tunnel:1.0.20260102")\n}\n')
+s=rd(M)
+s=sub(s,'WireGuardPage(selectedGuid, bottomBarHeight, onAction)','WireGuardPage(bottomBarHeight, isRunning, onAction)')
+wr(M,s)
+wr('main/component/WireGuardPage.kt','''package com.v2ray.ang.ui.mobile.main.component
+
+import android.app.Activity
+import android.content.Context
+import android.net.VpnService
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.v2ray.ang.ui.mobile.compose.glass
+import com.v2ray.ang.ui.mobile.main.MainAction
+import com.wireguard.android.backend.GoBackend
+import com.wireguard.android.backend.Tunnel
+import com.wireguard.config.Config
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private class WgTunnel(private val id: String) : Tunnel {
+    override fun getName() = id
+    override fun onStateChange(newState: Tunnel.State) {}
+}
+
+private object Wg {
+    private var backend: GoBackend? = null
+    private var active: WgTunnel? = null
+    fun backend(c: Context) = backend ?: GoBackend(c.applicationContext).also { backend = it }
+    fun activeName(c: Context): String? =
+        active?.takeIf { backend(c).getState(it) == Tunnel.State.UP }?.getName()
+    fun set(c: Context, file: File, up: Boolean) {
+        active?.let { backend(c).setState(it, Tunnel.State.DOWN, null) }
+        active = null
+        if (up) {
+            val config = file.inputStream().use { Config.parse(it) }
+            val tunnel = WgTunnel("itachi")
+            val named = WgTunnel(file.nameWithoutExtension)
+            backend(c).setState(named, Tunnel.State.UP, config)
+            active = named
+        }
+    }
+}
+
+private fun dir(c: Context) = File(c.filesDir, "wg").apply { mkdirs() }
+private fun files(c: Context) = dir(c).listFiles()?.sortedBy { it.name }.orEmpty()
+
+// WireGuard only accepts short ASCII tunnel names.
+private fun safeName(raw: String) = raw.removeSuffix(".conf")
+    .replace(Regex("[^a-zA-Z0-9_=+.-]"), "").take(15).ifEmpty { "wg" + System.currentTimeMillis() % 100000 }
+
+@Composable
+internal fun WireGuardPage(bottom: Dp, v2rayRunning: Boolean, onAction: (MainAction) -> Unit) {
+    val context = LocalContext.current
+    val fa = LocalConfiguration.current.locales[0].language == "fa"
+    val scope = rememberCoroutineScope()
+    var list by remember { mutableStateOf(files(context)) }
+    var active by remember { mutableStateOf(Wg.activeName(context)) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var pending by remember { mutableStateOf<File?>(null) }
+
+    fun toggle(file: File, up: Boolean) {
+        scope.launch {
+            error = null
+            try {
+                if (up && v2rayRunning) onAction(MainAction.ToggleService)
+                withContext(Dispatchers.IO) { Wg.set(context, file, up) }
+            } catch (e: Exception) {
+                error = e.message ?: e.javaClass.simpleName
+            }
+            active = Wg.activeName(context)
+        }
+    }
+
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == Activity.RESULT_OK) pending?.let { f -> toggle(f, true) }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            error = null
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                Config.parse(bytes.inputStream())
+                val shown = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                File(dir(context), safeName(shown ?: "wg") + ".conf").writeBytes(bytes)
+            } catch (e: Exception) {
+                error = if (fa) "این فایل خوانده نشد" else "Could not read this file"
+            }
+            list = files(context)
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = bottom + 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            Button(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text(if (fa) "افزودن فایل ‎.conf" else "Add .conf file")
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+        items(list, key = { it.name }) { file ->
+            val name = file.nameWithoutExtension
+            Row(
+                Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(name, Modifier.weight(1f))
+                TextButton(onClick = {
+                    if (active == name) toggle(file, false)
+                    file.delete()
+                    list = files(context)
+                }) { Text(if (fa) "حذف" else "Delete") }
+                Switch(checked = active == name, onCheckedChange = { up ->
+                    val ask = if (up) VpnService.prepare(context) else null
+                    if (ask != null) {
+                        pending = file
+                        permission.launch(ask)
+                    } else toggle(file, up)
+                })
+            }
+        }
+    }
+}
+''')
+s=rd('main/component/WireGuardPage.kt').replace('            val tunnel = WgTunnel("itachi")\n','')
+wr('main/component/WireGuardPage.kt',s)
+print('official WireGuard engine added')
+
+# 10) tolerate extra lines in .conf files and show why a file fails
+W='main/component/WireGuardPage.kt'
+s=rd(W)
+s=sub(s,'private fun dir(c: Context)','''private val KNOWN = setOf("privatekey", "address", "dns", "listenport", "mtu", "includedapplications",
+    "excludedapplications", "publickey", "presharedkey", "allowedips", "endpoint", "persistentkeepalive")
+
+// The official parser rejects any key it does not know, so drop those lines and a leading BOM.
+private fun clean(bytes: ByteArray): ByteArray = String(bytes, Charsets.UTF_8).removePrefix("\\uFEFF").lines()
+    .map { it.substringBefore('#').trim() }
+    .filter { it.startsWith("[") || it.substringBefore('=').trim().lowercase() in KNOWN }
+    .joinToString("\\n").toByteArray()
+
+private fun dir(c: Context)''')
+s=sub(s,'val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }','''val raw = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                if (Regex("(?im)^\\\\s*(jc|jmin|jmax|s1|s2|h1|h2|h3|h4)\\\\s*=").containsMatchIn(String(raw)))
+                    throw IllegalArgumentException("AmneziaWG")
+                val bytes = clean(raw)''')
+s=sub(s,'error = if (fa) "این فایل خوانده نشد" else "Could not read this file"','error = (if (fa) "این فایل خوانده نشد: " else "Could not read this file: ") + (e.message ?: e.toString())')
+wr(W,s)
+print('conf cleanup added')
