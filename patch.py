@@ -68,7 +68,7 @@ private fun Modifier.crowBackground(): Modifier = drawWithCache {
 s=imports(s,'androidx.compose.ui.draw.drawWithCache androidx.compose.ui.geometry.Offset androidx.compose.ui.graphics.Brush androidx.compose.ui.graphics.drawscope.withTransform androidx.compose.ui.graphics.vector.PathParser')
 wr('compose/Theme.kt',s)
 
-# 2) iOS style connect card + tab bar
+# 2) Opaque connection controls + iOS-inspired tab bar with a detailed crow connect button
 s=rd('main/component/MainBottomBar.kt')
 i=s.index('/**\n * Connection status bar')
 s=s[:i]+'''@Composable
@@ -86,35 +86,34 @@ fun MainBottomBar(
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                .clip(RoundedCornerShape(24.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .clickable { onAction(MainAction.TestCurrentServer) }
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(displayText, modifier = Modifier.weight(1f).padding(end = 12.dp),
-                style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val label = stringResource(if (isRunning) R.string.acc_stop else R.string.acc_start)
-            Switch(
-                checked = isRunning,
-                onCheckedChange = { onAction(MainAction.ToggleService) },
-                modifier = Modifier.scale(1.3f).semantics { contentDescription = label },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White, checkedTrackColor = Color(0xFFD7192A),
-                    uncheckedThumbColor = Color.White, uncheckedTrackColor = Color(0xFF48484F),
-                    uncheckedBorderColor = Color.Transparent)
+            Text(
+                text = displayText,
+                modifier = Modifier.weight(1f).padding(end = 10.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            CrowConnectButton(
+                isRunning = isRunning,
+                onClick = { onAction(MainAction.ToggleService) }
             )
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(26.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.62f))
+                .clip(RoundedCornerShape(25.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer)
                 .padding(6.dp)
         ) {
             listOf<Pair<Int, MainDestination?>>(
@@ -123,10 +122,11 @@ fun MainBottomBar(
                 MainDestination.Settings.iconRes to MainDestination.Settings
             ).forEach { (icon, target) ->
                 val title = if (target == null) stringResource(R.string.home) else stringResource(target.labelRes)
-                val tint = if (target == null) Color(0xFFFF453A) else Color(0xFFA1A1A8)
+                val selected = target == null
+                val tint = if (selected) Color(0xFFFF625B) else Color(0xFFA1A1A8)
                 Column(
-                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                        .background(if (target == null) Color(0x33FF453A) else Color.Transparent)
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(19.dp))
+                        .background(if (selected) Color(0xFF3A171D) else Color.Transparent)
                         .clickable { if (target != null) onNavigate(target) }
                         .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -138,15 +138,63 @@ fun MainBottomBar(
         }
     }
 }
+
+@Composable
+private fun CrowConnectButton(isRunning: Boolean, onClick: () -> Unit) {
+    val accessibleLabel = stringResource(if (isRunning) R.string.acc_stop else R.string.acc_start)
+    Canvas(
+        modifier = Modifier
+            .size(76.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = accessibleLabel }
+    ) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val radius = size.minDimension / 2f
+        val accent = if (isRunning) Color(0xFFFF514B) else Color(0xFF9D1827)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(accent.copy(alpha = 0.42f), Color(0xFF241016), Color(0xFF101014)),
+                center = center,
+                radius = radius
+            )
+        )
+        drawCircle(color = accent.copy(alpha = 0.9f), radius = radius - 1.dp.toPx(), style = Stroke(width = 1.4.dp.toPx()))
+        drawArc(
+            color = Color.White.copy(alpha = 0.20f), startAngle = 205f, sweepAngle = 130f,
+            useCenter = false, topLeft = Offset(radius * 0.18f, radius * 0.18f),
+            size = Size(radius * 1.64f, radius * 1.64f), style = Stroke(width = 1.dp.toPx())
+        )
+        val bird = Path().apply {
+            moveTo(size.width * 0.19f, size.height * 0.59f)
+            cubicTo(size.width * 0.31f, size.height * 0.48f, size.width * 0.36f, size.height * 0.30f, size.width * 0.59f, size.height * 0.25f)
+            lineTo(size.width * 0.53f, size.height * 0.39f)
+            lineTo(size.width * 0.78f, size.height * 0.34f)
+            lineTo(size.width * 0.64f, size.height * 0.48f)
+            lineTo(size.width * 0.84f, size.height * 0.50f)
+            lineTo(size.width * 0.62f, size.height * 0.57f)
+            cubicTo(size.width * 0.56f, size.height * 0.73f, size.width * 0.38f, size.height * 0.78f, size.width * 0.25f, size.height * 0.68f)
+            lineTo(size.width * 0.12f, size.height * 0.73f)
+            lineTo(size.width * 0.19f, size.height * 0.59f)
+            close()
+        }
+        drawPath(
+            path = bird,
+            brush = Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFB9B9C2), accent), start = Offset(0f, 0f), end = Offset(size.width, size.height))
+        )
+        drawCircle(color = Color(0xFF151116), radius = size.width * 0.018f, center = Offset(size.width * 0.56f, size.height * 0.39f))
+        drawLine(accent.copy(alpha = 0.85f), Offset(size.width * 0.20f, size.height * 0.78f), Offset(size.width * 0.70f, size.height * 0.78f), strokeWidth = 1.2.dp.toPx())
+    }
+}
 '''
-s=imports(s,' '.join('androidx.compose.'+x for x in 'foundation.layout.Arrangement foundation.layout.Column foundation.layout.Row foundation.shape.RoundedCornerShape material3.Switch material3.SwitchDefaults ui.draw.scale ui.draw.clip foundation.background foundation.clickable'.split()))
+s=imports(s,' '.join('androidx.compose.'+x for x in 'foundation.Canvas foundation.background foundation.clickable foundation.layout.Arrangement foundation.layout.Column foundation.layout.Row foundation.layout.WindowInsets foundation.layout.fillMaxWidth foundation.layout.navigationBars foundation.layout.padding foundation.layout.size foundation.layout.widthIn foundation.layout.windowInsetsPadding foundation.shape.CircleShape foundation.shape.RoundedCornerShape material3.Icon material3.MaterialTheme material3.Text runtime.Composable ui.Alignment ui.Modifier ui.draw.clip ui.graphics.Brush ui.graphics.Color ui.graphics.Path ui.graphics.StrokeCap ui.graphics.drawscope.Stroke ui.geometry.Offset ui.geometry.Size ui.res.painterResource ui.res.stringResource ui.semantics.contentDescription ui.semantics.semantics ui.text.style.TextOverflow ui.unit.dp'.split()))
 wr('main/component/MainBottomBar.kt',s)
 s=rd('main/component/MainScreen.kt')
 s=sub(s,'onAction = onAction,\n                    modifier = Modifier\n                        .align(Alignment.BottomCenter)','onAction = onAction,\n                    onNavigate = onNavigate,\n                    modifier = Modifier\n                        .align(Alignment.BottomCenter)')
 wr('main/component/MainScreen.kt',s)
 
 # 3) rounded server cards and settings rows
-card='.padding(horizontal = 12.dp, vertical = 4.dp)\n            .clip(RoundedCornerShape(16.dp))\n            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.38f))'
+card='.padding(horizontal = 12.dp, vertical = 4.dp)\n            .clip(RoundedCornerShape(16.dp))\n            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.34f))'
 s=rd('main/component/MainServerPager.kt')
 i=s.index('private fun ServerListItem(')
 s=s[:i]+sub(s[i:],'.fillMaxWidth()\n            .height(IntrinsicSize.Min)','.fillMaxWidth()\n            '+card+'\n            .height(IntrinsicSize.Min)')
