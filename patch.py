@@ -878,3 +878,268 @@ s=rd(P)
 assert 'ItemDivider()\n' in s
 wr(P,s.replace('ItemDivider()\n','\n'))
 print('one background')
+
+# 19) saved WireGuard subscriptions (several), auto update, full names, report skipped configs
+s=rd(W)
+a=s.index('private class SubResult');u0=s.index('private fun usageText(');u1=s.index('private fun updateSub(');z=s.index('private fun dir(c: Context)')
+parse=r'''private var subVersion by mutableIntStateOf(0)
+private var autoUpdated = false
+
+private fun subPrefs(c: Context) = c.getSharedPreferences("wg_sub", Context.MODE_PRIVATE)
+
+private fun label(c: Context, file: String): String {
+    subVersion // redraw names after an update
+    return subPrefs(c).getString("name:$file", null) ?: file
+}
+
+// wireguard://KEY@host:port?publickey=..&address=..#name  ->  name and .conf text
+private fun linkToConf(link: String): Pair<String, String> {
+    val body = link.substringAfter("://")
+    val name = android.net.Uri.decode(body.substringAfter('#', ""))
+    val main = body.substringBefore('#')
+    val head = main.substringBefore('?')
+    val q = main.substringAfter('?', "").split('&').associate {
+        it.substringBefore('=').lowercase() to android.net.Uri.decode(it.substringAfter('=', ""))
+    }
+    val conf = buildString {
+        appendLine("[Interface]")
+        appendLine("PrivateKey = " + android.net.Uri.decode(head.substringBeforeLast('@')))
+        appendLine("Address = " + (q["address"] ?: "10.0.0.2/32"))
+        appendLine("DNS = " + (q["dns"] ?: "1.1.1.1"))
+        q["mtu"]?.let { appendLine("MTU = $it") }
+        appendLine("[Peer]")
+        appendLine("PublicKey = " + (q["publickey"] ?: q["public_key"] ?: ""))
+        q["presharedkey"]?.let { appendLine("PresharedKey = $it") }
+        appendLine("AllowedIPs = 0.0.0.0/0, ::/0")
+        appendLine("Endpoint = " + head.substringAfterLast('@').trimEnd('/'))
+        appendLine("PersistentKeepalive = 25")
+    }
+    return name to conf
+}
+
+// Returns (name, conf or link). Every non-empty link line is kept, so nothing disappears silently.
+private fun parseSub(body: String): List<Pair<String, String>> {
+    var text = body.trim().removePrefix("\uFEFF")
+    if (!text.contains("[Interface]") && !text.contains("://")) {
+        text = String(android.util.Base64.decode(text, android.util.Base64.DEFAULT))
+    }
+    if (text.contains("[Interface]")) {
+        return text.split("[Interface]").drop(1).map { "" to "[Interface]$it" }
+    }
+    return text.lines().map { it.trim() }.filter { it.contains("://") }.map {
+        android.net.Uri.decode(it.substringAfter('#', "")) to it
+    }
+}
+
+'''
+rest=r'''private fun loadSubs(c: Context): List<org.json.JSONObject> {
+    val p = subPrefs(c)
+    val saved = p.getString("subs", null)
+    if (saved != null) {
+        val arr = org.json.JSONArray(saved)
+        return List(arr.length()) { arr.getJSONObject(it) }
+    }
+    val old = p.getString("url", "").orEmpty()
+    return if (old.isEmpty()) emptyList() else listOf(newSub(1, old))
+}
+
+private fun newSub(id: Int, url: String) = org.json.JSONObject().put("id", id).put("url", url)
+    .put("name", android.net.Uri.parse(url).host ?: "Sub $id").put("info", "")
+
+private fun saveSubs(c: Context, subs: List<org.json.JSONObject>) {
+    subPrefs(c).edit().putString("subs", org.json.JSONArray(subs).toString()).apply()
+}
+
+private fun removeFiles(c: Context, id: Int) {
+    dir(c).listFiles()?.filter { it.name.startsWith("s${id}_") }?.forEach { it.delete() }
+}
+
+private fun updateSub(c: Context, sub: org.json.JSONObject, fa: Boolean): String {
+    val con = java.net.URL(sub.getString("url")).openConnection() as java.net.HttpURLConnection
+    con.connectTimeout = 15000
+    con.readTimeout = 15000
+    con.setRequestProperty("User-Agent", "v2rayNG ItachiNet")
+    try {
+        check(con.responseCode == 200) { "HTTP ${con.responseCode}" }
+        val header = con.getHeaderField("subscription-userinfo")
+        val skipped = mutableListOf<String>()
+        val items = parseSub(con.inputStream.bufferedReader().readText()).mapIndexedNotNull { i, (name, raw) ->
+            val title = name.ifEmpty { "Config ${i + 1}" }
+            try {
+                val scheme = raw.substringBefore("://").lowercase()
+                val conf = if (raw.startsWith("[")) raw else {
+                    require(scheme == "wireguard" || scheme == "wg") { "$scheme://" }
+                    linkToConf(raw).second
+                }
+                val bytes = clean(conf.toByteArray())
+                Config.parse(bytes.inputStream())
+                title to bytes
+            } catch (e: Exception) {
+                skipped.add("$title (${e.message ?: e.javaClass.simpleName})")
+                null
+            }
+        }
+        check(items.isNotEmpty()) { skipped.firstOrNull() ?: if (fa) "کانفیگی در این لینک نبود" else "No config in this link" }
+        val id = sub.getInt("id")
+        removeFiles(c, id)
+        dir(c).listFiles()?.filter { it.name.matches(Regex("sub[0-9]+_.*")) }?.forEach { it.delete() }
+        val edit = subPrefs(c).edit()
+        items.forEachIndexed { i, (title, bytes) ->
+            val file = "s${id}_" + "${i + 1}".padStart(3, '0')
+            File(dir(c), "$file.conf").writeBytes(bytes)
+            edit.putString("name:$file", title)
+        }
+        edit.apply()
+        val count = (if (fa) "تعداد کانفیگ: " else "Configs: ") + items.size
+        val lost = if (skipped.isEmpty()) "" else
+            "\n" + (if (fa) "خوانده نشد: " else "Skipped: ") + skipped.joinToString("، ")
+        return usageText(header, fa) + "\n" + count + lost
+    } finally {
+        con.disconnect()
+    }
+}
+
+@Composable
+private fun SubscriptionBox(fa: Boolean, onUpdated: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var subs by remember { mutableStateOf(loadSubs(context)) }
+    var url by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+
+    fun refresh(targets: List<org.json.JSONObject>) {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            for (sub in targets) {
+                try {
+                    val info = withContext(Dispatchers.IO) { updateSub(context, sub, fa) }
+                    sub.put("info", info)
+                    subs = subs.filter { it.getInt("id") != sub.getInt("id") } + sub
+                    subs = subs.sortedBy { it.getInt("id") }
+                    saveSubs(context, subs)
+                    subVersion++
+                    onUpdated()
+                } catch (e: Exception) {
+                    error = sub.getString("name") + ": " + (e.message ?: e.javaClass.simpleName)
+                }
+            }
+            busy = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!autoUpdated && subs.isNotEmpty()) {
+            autoUpdated = true
+            refresh(subs)
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp).glass(RoundedCornerShape(24.dp)).padding(14.dp)) {
+        subs.forEach { sub ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(sub.getString("name"), Modifier.weight(1f), maxLines = 1)
+                TextButton(enabled = !busy, onClick = { refresh(listOf(sub)) }) { Text(if (fa) "آپدیت" else "Update") }
+                TextButton(enabled = !busy, onClick = {
+                    removeFiles(context, sub.getInt("id"))
+                    subs = subs.filter { it !== sub }
+                    saveSubs(context, subs)
+                    onUpdated()
+                }) { Text(if (fa) "حذف" else "Delete") }
+            }
+            Text(sub.getString("info"), style = MaterialTheme.typography.bodySmall)
+        }
+        OutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), label = { Text(if (fa) "افزودن لینک ساب" else "Add subscription link") })
+        TextButton(enabled = !busy && url.isNotBlank(), modifier = Modifier.align(Alignment.End), onClick = {
+            val link = url.trim()
+            val old = subs.firstOrNull { it.getString("url") == link }
+            val sub = old ?: newSub((subs.maxOfOrNull { it.getInt("id") } ?: 0) + 1, link)
+            if (old == null) {
+                subs = subs + sub
+                saveSubs(context, subs)
+            }
+            url = ""
+            refresh(listOf(sub))
+        }) { Text(if (busy) "…" else if (fa) "ذخیره و دریافت" else "Save") }
+        if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+    }
+}
+
+'''
+s=s[:a]+parse+s[u0:u1]+rest+s[z:]
+s=sub(s,'Text(name, maxLines = 1)\n','Text(label(context, name), maxLines = 1)\n')
+wr(W,s)
+print('saved subscriptions added')
+
+# 20) one slim bottom bar instead of the big connect card + tab bar; tighter WireGuard cards
+s=rd(B_F)
+s=s[:s.index('@Composable\nfun MainBottomBar(')]+r'''@Composable
+fun MainBottomBar(
+    displayText: String,
+    isRunning: Boolean,
+    isDarkTheme: Boolean,
+    onAction: (MainAction) -> Unit,
+    modifier: Modifier = Modifier,
+    onNavigate: (MainDestination) -> Unit = {}
+) {
+    val fa = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "fa"
+    val wireGuard = serverType == 1 // WireGuard cards have their own switches
+    val label = stringResource(if (isRunning) R.string.acc_stop else R.string.acc_start)
+
+    @Composable
+    fun nav(target: MainDestination) {
+        androidx.compose.material3.IconButton(onClick = { onNavigate(target) }) {
+            Icon(painterResource(target.iconRes), contentDescription = stringResource(target.labelRes),
+                tint = Color(0xFFA1A1A8))
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .widthIn(max = 480.dp)
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(CircleShape)
+            .background(Color(0xF217151B))
+            .border(1.dp, Color(0x26FFFFFF), CircleShape)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        nav(MainDestination.Subscriptions)
+        Column(
+            Modifier.weight(1f)
+                .clickable(enabled = !wireGuard) { onAction(MainAction.TestCurrentServer) }
+                .padding(horizontal = 8.dp)
+        ) {
+            Text(
+                if (wireGuard) "WireGuard"
+                else if (isRunning) (if (fa) "متصل" else "Connected")
+                else (if (fa) "قطع" else "Disconnected"),
+                style = MaterialTheme.typography.titleSmall, maxLines = 1
+            )
+            if (!wireGuard) Text(displayText, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (!wireGuard) androidx.compose.foundation.layout.Box(
+            modifier = Modifier.size(48.dp).clip(CircleShape)
+                .background(if (isRunning) Color(0xFFD7192A) else Color(0xFF3A3A42))
+                .clickable { onAction(MainAction.ToggleService) }
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center
+        ) {
+            if (isRunning) androidx.compose.foundation.layout.Box(Modifier.size(16.dp).background(Color.White))
+            else Icon(painterResource(R.drawable.ic_play_24dp), contentDescription = null, tint = Color.White)
+        }
+        nav(MainDestination.Settings)
+    }
+}
+'''
+wr(B_F,imports(s,'androidx.compose.foundation.border androidx.compose.foundation.layout.size'))
+s=rd(W)
+s=sub(s,'.crowCard().padding(horizontal = 18.dp, vertical = 10.dp)','.crowCard().padding(horizontal = 16.dp, vertical = 2.dp)')
+wr(W,s)
+print('slim bottom bar')
