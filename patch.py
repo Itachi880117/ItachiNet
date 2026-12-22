@@ -1307,3 +1307,72 @@ private fun Modifier.barCrows(): Modifier {
 '''
 wr(B_F,imports(s,' '.join('androidx.compose.'+x for x in 'animation.core.LinearEasing animation.core.animateFloat animation.core.infiniteRepeatable animation.core.rememberInfiniteTransition animation.core.tween runtime.Composable runtime.remember ui.draw.drawBehind ui.geometry.Offset ui.graphics.Brush ui.graphics.drawscope.withTransform ui.graphics.vector.PathParser'.split())))
 print('fastest button and crow bar')
+
+# 27) server cards look like the bottom bar
+s=rd('compose/Theme.kt')
+s=s[:s.index('// Random crows per card.')]+r'''private const val CARD_CROW = "M8 70L30 62C34 52 50 50 60 60C68 64 76 66 84 68C86 44 100 22 130 4L126 18L144 8L134 26L154 20L138 38L156 36L134 52L148 54C136 64 128 70 122 74C134 76 146 78 156 80L192 76L182 86L196 94L178 94L186 106L150 96C134 102 116 106 98 104C76 102 60 92 48 80C42 76 36 76 32 74Z"
+
+// Dark red card with small flying crows. Time is read only while drawing, so scrolling stays light.
+@Composable
+fun Modifier.crowCard(): Modifier {
+    val crow = remember { PathParser().parsePathString(CARD_CROW).toPath() }
+    // Each card draws its own flock: x start, height, size, speed, flap phase, tilt, direction.
+    val flock = remember {
+        val r = kotlin.random.Random.Default
+        val left = r.nextBoolean()
+        List(r.nextInt(3, 9)) {
+            floatArrayOf(r.nextFloat(), 0.03f + r.nextFloat() * 0.75f, 11f + r.nextFloat() * 17f,
+                r.nextInt(1, 4).toFloat(), r.nextFloat() * 6.28f, r.nextFloat() * 30f - 15f,
+                if (r.nextInt(4) == 0) (if (left) 1f else -1f) else (if (left) -1f else 1f))
+        }
+    }
+    val time = rememberInfiniteTransition(label = "card").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(22000, easing = LinearEasing)), label = "w")
+    return drawBehind {
+        drawRect(Brush.horizontalGradient(listOf(Color(0xFF1E060A), Color(0xFF551019), Color(0xFF1E060A))))
+        val t = time.value
+        flock.forEach { c ->
+            val way = (c[0] + t * c[3]) % 1f
+            val right = c[6] > 0f
+            val x = (if (right) way else 1f - way) * (size.width + 60.dp.toPx()) - 30.dp.toPx()
+            val y = size.height * c[1]
+            val k = c[2].dp.toPx() / 200f
+            val flap = 0.7f + 0.3f * kotlin.math.sin(t * 40f * 6.2832f + c[4])
+            withTransform({
+                translate(x, y)
+                rotate(if (right) -c[5] else c[5], pivot = Offset.Zero)
+                scale(if (right) -k else k, k, pivot = Offset.Zero)
+                translate(-100f, -75f)
+                scale(1f, flap, pivot = Offset(100f, 75f))
+            }) { drawPath(crow, Color.Black) }
+        }
+    }
+}
+'''
+wr('compose/Theme.kt',imports(s,'androidx.compose.ui.draw.drawBehind'))
+
+# white Ping / Delete on the red WireGuard cards
+s=rd(W)
+a=s.index('.crowCard()'); z=s.index('Switch(',a)
+s=s[:a]+s[a:z].replace('TextButton(','TextButton(colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = androidx.compose.ui.graphics.Color.White), ')+s[z:]
+wr(W,s)
+print('red crow cards')
+
+# 28) select a visible group when the selected one is hidden; fetch a newly added subscription at once
+s=rd(M)
+s=sub(s,'        if (groups.isEmpty()) return@LaunchedEffect\n','''        if (groups.isEmpty()) return@LaunchedEffect
+        if (groups.none { it.id == uiState.selectedGroupId }) {
+            onAction(MainAction.SelectGroup(groups[0].id))
+        }
+''')
+s=sub(s,'    val latestGroups by rememberUpdatedState(groups)','''    var knownSubs by remember { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(groups) {
+        if (groups.isEmpty()) return@LaunchedEffect
+        val now = groups.filter { !MmkvManager.decodeSubscription(it.id)?.url.isNullOrBlank() }.map { it.id }.toSet()
+        val before = knownSubs
+        knownSubs = now
+        if (before != null && (now - before).isNotEmpty()) onAction(MainAction.UpdateSubscriptions)
+    }
+    val latestGroups by rememberUpdatedState(groups)''')
+wr(M,s)
+print('hidden group selection fixed')
