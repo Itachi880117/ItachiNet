@@ -661,3 +661,12 @@ s=rd(M)
 s=sub(s,'ModalNavigationDrawer(\n        drawerState = drawerState,','ModalNavigationDrawer(\n        drawerState = drawerState,\n        gesturesEnabled = false,')
 wr(M,s)
 print('side menu removed')
+
+# 13) connect card: solid background with a flapping crow (the picture stretched the card to full screen)
+s=rd(B_F)
+a=s.index('.paint(painterResource(R.drawable.itachi_icon)')
+end='androidx.compose.ui.graphics.BlendMode.SrcAtop))'
+z=s.index(end,a)+len(end)
+s=s[:a]+'.background(Color(0xFF1C1117))\n                .crowCard()'+s[z:]
+wr(B_F,imports(s,'com.v2ray.ang.ui.mobile.compose.crowCard'))
+print('connect card fixed')
