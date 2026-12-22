@@ -670,3 +670,50 @@ z=s.index(end,a)+len(end)
 s=s[:a]+'.background(Color(0xFF1C1117))\n                .crowCard()'+s[z:]
 wr(B_F,imports(s,'com.v2ray.ang.ui.mobile.compose.crowCard'))
 print('connect card fixed')
+
+# 14) several random crows per card, flying back and forth at an angle
+s=rd('compose/Theme.kt')
+a=s.index('// One flapping crow per card.')
+s=s[:a]+'''// Random crows per card. Time is read only while drawing, so scrolling stays light.
+@Composable
+fun Modifier.crowCard(): Modifier {
+    val time = rememberInfiniteTransition(label = "card").animateFloat(
+        0f, 6.2832f, infiniteRepeatable(tween(7000, easing = LinearEasing)), label = "w")
+    // each crow: height, start phase, tilt in degrees, size, round trips per cycle
+    val crows = remember {
+        val r = kotlin.random.Random.Default
+        List(r.nextInt(2, 5)) {
+            floatArrayOf(0.15f + r.nextFloat() * 0.7f, r.nextFloat() * 6.28f, r.nextFloat() * 40f - 20f,
+                0.5f + r.nextFloat() * 0.6f, r.nextInt(1, 3).toFloat())
+        }
+    }
+    return drawWithCache {
+        val body = PathParser().parsePathString("M6 70L28 62C34 50 52 48 62 60C76 64 100 64 124 72L170 68L196 74L180 80L198 88L172 88L184 98L140 90C116 100 88 100 66 90C52 82 44 76 30 76Z").toPath()
+        val wing = PathParser().parsePathString("M70 70C74 40 96 16 140 2L130 18L150 12L134 30L154 28L132 44L148 46C136 56 122 66 108 74C94 78 80 76 70 70Z").toPath()
+        val base = size.height / 260f
+        onDrawBehind {
+            crows.forEach { c ->
+                val t = time.value * c[4] + c[1]
+                val x = size.width * (0.5f + 0.42f * kotlin.math.sin(t))
+                val right = kotlin.math.cos(t) > 0f
+                val tilt = if (right) c[2] else -c[2]
+                val y = size.height * c[0] + kotlin.math.sin(t) * size.height * 0.2f * (c[2] / 20f)
+                val k = base * c[3]
+                val flap = kotlin.math.sin(time.value * 9f + c[1]) * 0.7f + 0.3f
+                withTransform({
+                    translate(x, y)
+                    rotate(tilt, pivot = Offset.Zero)
+                    scale(if (right) -k else k, k, pivot = Offset.Zero)
+                    translate(-100f, -70f)
+                }) {
+                    drawPath(body, Color(0x99000000))
+                    withTransform({ scale(1f, flap, pivot = Offset(90f, 70f)) }) { drawPath(wing, Color(0x99000000)) }
+                }
+            }
+        }
+    }
+}
+'''
+s=imports(s,'androidx.compose.runtime.remember')
+wr('compose/Theme.kt',s)
+print('random crows added')
