@@ -567,3 +567,97 @@ s=sub(s,'val bytes = context.contentResolver.openInputStream(uri)!!.use { it.rea
 s=sub(s,'error = if (fa) "این فایل خوانده نشد" else "Could not read this file"','error = (if (fa) "این فایل خوانده نشد: " else "Could not read this file: ") + (e.message ?: e.toString())')
 wr(W,s)
 print('conf cleanup added')
+
+# 11) round logo, solid controls, picture on connect card, crows on server cards, WireGuard ping
+T='main/component/MainTopBar.kt'
+s=rd(T)
+s=sub(s,'Icon(painterResource(R.drawable.ic_menu_24dp), contentDescription = stringResource(R.string.acc_open_menu))','''androidx.compose.foundation.Image(
+                        painterResource(R.drawable.itachi_icon),
+                        contentDescription = stringResource(R.string.acc_open_menu),
+                        modifier = Modifier.size(38.dp).clip(androidx.compose.foundation.shape.CircleShape),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                    )''')
+wr(T,imports(s,'androidx.compose.foundation.layout.size androidx.compose.ui.draw.clip'))
+
+s=rd(B_F)
+s=sub(s,'.glass(RoundedCornerShape(30.dp))','''.clip(RoundedCornerShape(30.dp))
+                .paint(painterResource(R.drawable.itachi_icon), sizeToIntrinsics = false,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(0x8C000000),
+                        androidx.compose.ui.graphics.BlendMode.SrcAtop))''')
+s=sub(s,'.glass(CircleShape)','.clip(CircleShape)\n                .background(Color(0xFF17151B))')
+wr(B_F,imports(s,'androidx.compose.ui.draw.paint'))
+
+s=rd('compose/Theme.kt')
+s+='''
+// One flapping crow per card. The animation value is read only while drawing, so scrolling stays light.
+@Composable
+fun Modifier.crowCard(): Modifier {
+    val time = rememberInfiniteTransition(label = "card").animateFloat(
+        0f, 6.2832f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "w")
+    return drawWithCache {
+        val body = PathParser().parsePathString("M6 70L28 62C34 50 52 48 62 60C76 64 100 64 124 72L170 68L196 74L180 80L198 88L172 88L184 98L140 90C116 100 88 100 66 90C52 82 44 76 30 76Z").toPath()
+        val wing = PathParser().parsePathString("M70 70C74 40 96 16 140 2L130 18L150 12L134 30L154 28L132 44L148 46C136 56 122 66 108 74C94 78 80 76 70 70Z").toPath()
+        val k = size.height / 190f
+        onDrawBehind {
+            val flap = kotlin.math.sin(time.value) * 0.7f + 0.3f
+            withTransform({
+                translate(size.width * 0.58f, size.height * 0.2f)
+                scale(k, k, pivot = Offset.Zero)
+            }) {
+                drawPath(body, Color(0x99000000))
+                withTransform({ scale(1f, flap, pivot = Offset(90f, 70f)) }) { drawPath(wing, Color(0x99000000)) }
+            }
+        }
+    }
+}
+'''
+wr('compose/Theme.kt',s)
+
+s=rd(P)
+i=s.index('private fun ServerListItem(')
+s=s[:i]+sub(s[i:],'.glass(RoundedCornerShape(24.dp))','.glass(RoundedCornerShape(24.dp))\n            .crowCard()')
+wr(P,imports(s,'com.v2ray.ang.ui.mobile.compose.crowCard'))
+
+s=rd(W)
+s=sub(s,'Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp))','Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).crowCard()')
+s=sub(s,'private fun dir(c: Context)','''// Ping of the server host from the Endpoint line. It does not test the tunnel itself.
+private fun ping(file: File): String = try {
+    val host = file.readLines().first { it.startsWith("Endpoint", ignoreCase = true) }
+        .substringAfter('=').trim().substringBeforeLast(':').removePrefix("[").removeSuffix("]")
+    val process = ProcessBuilder("/system/bin/ping", "-c", "1", "-W", "2", host).redirectErrorStream(true).start()
+    val output = process.inputStream.bufferedReader().readText()
+    Regex("time=([0-9.]+)").find(output)?.let { "${it.groupValues[1].toFloat().toInt()} ms" } ?: "—"
+} catch (e: Exception) {
+    "—"
+}
+
+private fun dir(c: Context)''')
+s=sub(s,'    val scope = rememberCoroutineScope()\n','    val scope = rememberCoroutineScope()\n    val pings = remember { mutableStateMapOf<String, String>() }\n')
+s=sub(s,'                Text(name, Modifier.weight(1f))','''                Column(Modifier.weight(1f)) {
+                    Text(name, maxLines = 1)
+                    TextButton(contentPadding = PaddingValues(0.dp), onClick = {
+                        pings[name] = "…"
+                        scope.launch { pings[name] = withContext(Dispatchers.IO) { ping(file) } }
+                    }) { Text(pings[name] ?: if (fa) "پینگ" else "Ping") }
+                }''')
+wr(W,imports(s,'com.v2ray.ang.ui.mobile.compose.crowCard'))
+print('round 11 applied')
+
+# 12) remove the side menu completely; the logo is only a picture
+s=rd(T)
+a=s.index('                IconButton(onClick = onMenuClick) {')
+z=s.index('contentScale = androidx.compose.ui.layout.ContentScale.Crop',a)
+z=s.index('\n                }\n',z)+len('\n                }\n')
+s=s[:a]+'''                androidx.compose.foundation.Image(
+                    painterResource(R.drawable.itachi_icon),
+                    contentDescription = null,
+                    modifier = Modifier.padding(horizontal = 8.dp).size(38.dp).clip(androidx.compose.foundation.shape.CircleShape),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                )
+'''+s[z:]
+wr(T,imports(s,'androidx.compose.foundation.layout.padding'))
+s=rd(M)
+s=sub(s,'ModalNavigationDrawer(\n        drawerState = drawerState,','ModalNavigationDrawer(\n        drawerState = drawerState,\n        gesturesEnabled = false,')
+wr(M,s)
+print('side menu removed')
