@@ -1143,3 +1143,31 @@ s=rd(W)
 s=sub(s,'.crowCard().padding(horizontal = 18.dp, vertical = 10.dp)','.crowCard().padding(horizontal = 16.dp, vertical = 2.dp)')
 wr(W,s)
 print('slim bottom bar')
+
+# 21) show the IP line again; hide groups that have no subscription link
+s=rd(B_F)
+s=sub(s,'color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow','color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow')
+s=sub(s,'.clip(CircleShape)\n            .background(Color(0xF217151B))\n            .border(1.dp, Color(0x26FFFFFF), CircleShape)',
+    '.clip(RoundedCornerShape(32.dp))\n            .background(Color(0xF217151B))\n            .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(32.dp))')
+wr(B_F,s)
+s=rd(M)
+s,n=re.subn(r'\bval groups\b(?=\s*(by|=|:))','val allGroups',s)
+assert n==1,f'groups declaration found {n} times'
+s=sub(s,'    val latestGroups by rememberUpdatedState(groups)','''    // Without any subscription keep every group, so manual configs stay reachable.
+    val groups = allGroups.filter { !MmkvManager.decodeSubscription(it.id)?.url.isNullOrBlank() }.ifEmpty { allGroups }
+    val latestGroups by rememberUpdatedState(groups)''')
+wr(M,imports(s,'com.v2ray.ang.handler.MmkvManager'))
+print('IP line and default group fixed')
+
+# 22) show the update result: copy the object so Compose redraws, add the time, errors on top
+s=rd(W)
+s=sub(s,'sub.put("info", info)\n','''val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+                    val updated = org.json.JSONObject(sub.toString())
+                        .put("info", info + "\\n" + (if (fa) "آخرین آپدیت: " else "Updated: ") + time)
+''')
+s=sub(s,'subs = subs.filter { it.getInt("id") != sub.getInt("id") } + sub\n','subs = subs.filter { it.getInt("id") != sub.getInt("id") } + updated\n')
+err='        if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)\n'
+s=sub(s,err,'')
+s=sub(s,'        subs.forEach { sub ->\n',err+'        if (busy) Text(if (fa) "در حال دریافت…" else "Updating…")\n        subs.forEach { sub ->\n')
+wr(W,s)
+print('update result visible')
