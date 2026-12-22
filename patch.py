@@ -1171,3 +1171,49 @@ s=sub(s,err,'')
 s=sub(s,'        subs.forEach { sub ->\n',err+'        if (busy) Text(if (fa) "در حال دریافت…" else "Updating…")\n        subs.forEach { sub ->\n')
 wr(W,s)
 print('update result visible')
+
+# 23) full-width usage card with the fastest button inside
+s=rd(Q)
+a=s.index('    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp')
+b=s.index('TextButton(enabled = !busy',a)
+end='else "⚡ Fastest") }\n'
+e=s.index(end,b)+len(end)
+button=s[b:e]
+s=s[:a]+'''    val fastest: @Composable () -> Unit = {
+        '''+button+'''    }
+    if (info == null || (info.total <= 0 && info.used <= 0)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) { fastest() }
+    } else {
+        val limited = info.total > 0
+        val used = if (limited) (info.used.toFloat() / info.total).coerceIn(0f, 1f) else 0f
+        val days = ((info.expire - System.currentTimeMillis() / 1000) / 86400).coerceAtLeast(0)
+        val dim = MaterialTheme.colorScheme.onSurfaceVariant
+        val big = MaterialTheme.typography.headlineSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+            .glass(RoundedCornerShape(24.dp)).padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 4.dp)) {
+            Row(Modifier.fillMaxWidth().padding(end = 6.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (fa) (if (limited) "حجم باقی‌مانده" else "حجم مصرفی") else (if (limited) "Data left" else "Data used"),
+                        style = MaterialTheme.typography.labelMedium, color = dim)
+                    Text("%.1f GB".format((if (limited) (info.total - info.used).coerceAtLeast(0) else info.used) / gb), style = big)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(if (fa) "زمان" else "Time left", style = MaterialTheme.typography.labelMedium, color = dim)
+                    Text(if (info.expire <= 0) "∞" else if (fa) "$days روز" else "$days days", style = big)
+                }
+            }
+            if (limited) Box(Modifier.padding(top = 10.dp, end = 6.dp).fillMaxWidth().height(8.dp)
+                .clip(RoundedCornerShape(4.dp)).background(androidx.compose.ui.graphics.Color(0x26FFFFFF))) {
+                Box(Modifier.fillMaxWidth(used).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (!limited) "" else (if (fa) "مصرف: " else "Used: ") + "%.1f / %.1f GB".format(info.used / gb, info.total / gb),
+                    Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = dim)
+                fastest()
+            }
+        }
+    }
+}
+'''
+wr(Q,imports(s,'androidx.compose.foundation.background androidx.compose.ui.draw.clip'))
+print('usage card widened')
