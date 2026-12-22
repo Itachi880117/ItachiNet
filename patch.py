@@ -283,3 +283,118 @@ internal fun WireGuardPage(selectedGuid: String?, bottom: Dp, onAction: (MainAct
 }
 ''')
 print('fixes applied')
+
+# 7) usage bar, fastest-server button, title, ping colors, flapping crows
+s=rd(P)
+s=sub(s,'color = if (row.testDelayMillis < 0L) colorPingRed else colorPing,','''color = if (row.testDelayMillis < 0L) colorPingRed else if (row.testDelayMillis < 500L) colorPing
+                        else if (row.testDelayMillis < 1200L) androidx.compose.ui.graphics.Color(0xFFFFC53D) else androidx.compose.ui.graphics.Color(0xFFFF6961),''')
+wr(P,s)
+T='main/component/MainTopBar.kt'
+wr(T,sub(rd(T),'title = stringResource(R.string.title_server),','title = "ItachiNet",'))
+wr('main/component/QuickPanel.kt','''package com.v2ray.ang.ui.mobile.main.component
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
+import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.ui.mobile.compose.glass
+import com.v2ray.ang.ui.mobile.main.MainAction
+import com.v2ray.ang.vm.MainViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun QuickPanel(groupId: String, vm: MainViewModel, isRunning: Boolean, onAction: (MainAction) -> Unit) {
+    val fa = LocalConfiguration.current.locales[0].language == "fa"
+    val state by remember(groupId) { vm.serverGroupState(groupId) }.collectAsState()
+    val info = remember(groupId, state.rows.size) { MmkvManager.decodeSubscription(groupId)?.usageInfo }
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val gb = 1073741824.0
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (info != null && (info.total > 0 || info.used > 0)) {
+            Column(Modifier.width(170.dp).glass(RoundedCornerShape(18.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Text(if (info.total > 0) "%.1f / %.1f GB".format(info.used / gb, info.total / gb) else "%.1f GB".format(info.used / gb),
+                    style = MaterialTheme.typography.labelMedium)
+                if (info.total > 0) LinearProgressIndicator(
+                    progress = { (info.used.toFloat() / info.total).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                if (info.expire > 0) {
+                    val days = ((info.expire - System.currentTimeMillis() / 1000) / 86400).coerceAtLeast(0)
+                    Text(if (fa) "$days روز مانده" else "$days days left", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Button(enabled = !busy && state.rows.isNotEmpty(), onClick = {
+            scope.launch {
+                busy = true
+                onAction(MainAction.TestRealAllServers)
+                var waited = 0
+                do { delay(1000); waited++ }
+                while (waited < 30 && vm.serverGroupState(groupId).value.rows.any { it.testDelayMillis == 0L })
+                vm.serverGroupState(groupId).value.rows.filter { it.testDelayMillis > 0L }
+                    .minByOrNull { it.testDelayMillis }?.let {
+                        onAction(MainAction.SelectServer(it.guid))
+                        onAction(if (isRunning) MainAction.RestartService else MainAction.ToggleService)
+                    }
+                busy = false
+            }
+        }) { Text(if (busy) "…" else if (fa) "⚡ سریع‌ترین" else "⚡ Fastest") }
+    }
+}
+''')
+s=rd(M)
+s=sub(s,'} else {\n                        if (groups.size > 1) {','''} else {
+                        groups.getOrNull(pagerState.currentPage)?.let { QuickPanel(it.id, mainViewModel, isRunning, onAction) }
+                        if (groups.size > 1) {''')
+wr(M,s)
+s=rd('compose/Theme.kt')
+s=sub(s,'private fun Modifier.crowBackground(): Modifier = drawWithCache {','''@Composable
+private fun Modifier.crowBackground(): Modifier {
+    val time = rememberInfiniteTransition(label = "crows").animateFloat(
+        0f, 6.2832f, infiniteRepeatable(tween(5000, easing = LinearEasing)), label = "t")
+    return drawWithCache {''')
+s=sub(s,'val crow = PathParser().parsePathString(FLY).toPath()','''val crow = PathParser().parsePathString("M6 70L28 62C34 50 52 48 62 60C76 64 100 64 124 72L170 68L196 74L180 80L198 88L172 88L184 98L140 90C116 100 88 100 66 90C52 82 44 76 30 76Z").toPath()
+    val wing = PathParser().parsePathString("M70 70C74 40 96 16 140 2L130 18L150 12L134 30L154 28L132 44L148 46C136 56 122 66 108 74C94 78 80 76 70 70Z").toPath()''')
+s=sub(s,'spots.forEach { p ->','''spots.forEachIndexed { n, p ->
+            val flap = kotlin.math.sin(time.value * 4f + n * 1.7f) * 0.7f + 0.3f
+            val bob = kotlin.math.sin(time.value + n) * 8f''')
+s=sub(s,'translate(p[0] * u, p[1] * u)','translate(p[0] * u, (p[1] + bob) * u)')
+s=sub(s,'}) { drawPath(crow, Color.Black) }\n        }\n    }\n}','''}) {
+                drawPath(crow, Color.Black)
+                withTransform({ scale(1f, flap, pivot = Offset(90f, 70f)) }) { drawPath(wing, Color.Black) }
+            }
+        }
+    }
+    }
+}''')
+s=imports(s,' '.join('androidx.compose.animation.core.'+x for x in 'LinearEasing animateFloat infiniteRepeatable rememberInfiniteTransition tween'.split()))
+wr('compose/Theme.kt',s)
+print('features added')
+
+# 8) update all subscriptions once when the app opens
+V=sys.argv[1]+'/V2rayNG/app/src/main/java/com/v2ray/ang/vm/MainViewModel.kt'
+s=open(V,encoding='utf-8').read()
+s=sub(s,'    // ---------- Action handler ----------','''    private var updatedOnOpen = false
+    fun updateAllOnOpen() {
+        if (updatedOnOpen) return
+        updatedOnOpen = true
+        updateSubscriptionsOnly(null)
+    }
+
+    // ---------- Action handler ----------''')
+open(V,'w',encoding='utf-8').write(s)
+s=rd(M)
+s=sub(s,'    val latestGroups by rememberUpdatedState(groups)','''    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(1500)
+        mainViewModel.updateAllOnOpen()
+    }
+    val latestGroups by rememberUpdatedState(groups)''')
+wr(M,s)
+print('auto update added')
