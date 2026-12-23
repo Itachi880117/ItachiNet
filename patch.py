@@ -2938,3 +2938,90 @@ if 'import androidx.compose.ui.graphics.drawscope.clipPath\n' not in t:
     t=t.replace('import ','import androidx.compose.ui.graphics.drawscope.clipPath\nimport ',1)
 open(root+'ui/mobile/'+BM,'w',encoding='utf-8').write(t)
 print('synced crows')
+
+# 40) theme button drawn like the other icons; bar keeps its height; only QR and Clipboard under "+"
+res=os.path.join(main,'res/drawable/')
+def vector(name,path):
+    open(res+name+'.xml','w',encoding='utf-8').write(
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" '
+        'android:viewportWidth="24" android:viewportHeight="24">\n'
+        f'    <path android:fillColor="#FFFFFFFF" android:pathData="{path}"/>\n</vector>\n')
+vector('ic_karasu_sun','M12,7a5,5 0,1 0,0.01 0zM11,1h2v4h-2zM11,19h2v4h-2zM1,11h4v2H1zM19,11h4v2h-4z'
+       'M4.2,5.6l1.4,-1.4 2.8,2.8 -1.4,1.4zM15.6,17l1.4,-1.4 2.8,2.8 -1.4,1.4zM4.2,18.4l2.8,-2.8 1.4,1.4 -2.8,2.8zM15.6,7l2.8,-2.8 1.4,1.4 -2.8,2.8z')
+vector('ic_karasu_moon','M12,3a9,9 0,1 0,9 9c0,-0.46 -0.04,-0.92 -0.1,-1.36a5.39,5.39 0,0 1,-4.4 2.26a5.4,5.4 0,0 1,-3.14 -9.8C12.92,3.04 12.46,3 12,3z')
+t=open(root+'ui/mobile/'+TB,encoding='utf-8').read()
+a=t.index('androidx.compose.material3.Text(',t.index('toggleKarasuTheme()'))
+z=t.index('style = androidx.compose.material3.MaterialTheme.typography.headlineSmall',a)
+z=t.index(')',z)+1
+t=t[:a]+'''androidx.compose.material3.Icon(
+                        painterResource(if (com.v2ray.ang.ui.mobile.compose.karasuLight) R.drawable.ic_karasu_moon
+                            else R.drawable.ic_karasu_sun),
+                        contentDescription = null
+                    )'''+t[z:]
+open(root+'ui/mobile/'+TB,'w',encoding='utf-8').write(t)
+# one scrolling line instead of up to three, so the bar never grows after a ping
+change(BM,'Text(displayText, style','Text(displayText.replace("\\n", " • "), modifier = Modifier.basicMarquee(), style')
+change(BM,'maxLines = 3, overflow = TextOverflow.Ellipsis','maxLines = 1')
+add_imports(BM,'androidx.compose.foundation.basicMarquee')
+change('main/component/MainImportMenu.kt','items = ImportMenuAction.entries,',
+       'items = listOf(ImportMenuAction.QRCode, ImportMenuAction.Clipboard),')
+print('round 40 applied')
+
+# 41) two fixed lines in the bar: ping first, IP second
+t=open(root+'ui/mobile/'+BM,encoding='utf-8').read()
+a=t.index('if (!wireGuard) Text(displayText.replace(')
+z=t.index('maxLines = 1',a)
+z=t.index('\n',z)+1
+t=t[:a]+'''if (!wireGuard) {
+                val parts = displayText.split("\\n", limit = 2)
+                val ms = Regex("(\\\\d+)\\\\s*ms").find(parts[0])?.groupValues?.get(1)
+                listOf(if (ms != null) "Ping: $ms ms" else parts[0], parts.getOrElse(1) { "" }).forEach { line ->
+                    Text(line, style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            }
+'''+t[z:]
+open(root+'ui/mobile/'+BM,'w',encoding='utf-8').write(t)
+print('two-line status')
+
+# 42) slightly smaller cloud button
+change(BM,'Modifier.size(width = 62.dp, height = 42.dp)','Modifier.size(width = 52.dp, height = 36.dp)')
+print('smaller cloud')
+
+# 43) renew button that opens the Telegram bot; turns solid red when data or time is nearly over
+QP='main/component/QuickPanel.kt'
+change(QP,'    if (info == null || (info.total <= 0 && info.used <= 0)) {','''    val context = androidx.compose.ui.platform.LocalContext.current
+    val renew: @Composable (Boolean) -> Unit = { urgent ->
+        val red = androidx.compose.ui.graphics.Color(0xFFD7192A)
+        androidx.compose.material3.OutlinedButton(
+            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                containerColor = if (urgent) red else androidx.compose.ui.graphics.Color.Transparent,
+                contentColor = if (urgent) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface),
+            onClick = {
+                try {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://t.me/KarasuNetBot")))
+                } catch (e: android.content.ActivityNotFoundException) {
+                    android.widget.Toast.makeText(context, "@KarasuNetBot", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        ) { Text(if (fa) (if (urgent) "رو به اتمام! تمدید" else "تمدید") else (if (urgent) "Running out! Renew" else "Renew")) }
+    }
+    if (info == null || (info.total <= 0 && info.used <= 0)) {''')
+change(QP,'horizontalArrangement = Arrangement.End) { fastest() }',
+       'horizontalArrangement = Arrangement.SpaceBetween) { renew(false); fastest() }')
+t=open(root+'ui/mobile/'+QP,encoding='utf-8').read()
+a=t.index('            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {\n                Text(if (!limited)')
+z=t.index('                fastest()\n            }\n',a)+len('                fastest()\n            }\n')
+t=t[:a]+'''            if (limited) Text((if (fa) "مصرف: " else "Used: ") + "%.1f / %.1f GB".format(info.used / gb, info.total / gb),
+                Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium, color = dim)
+            val urgent = (limited && used >= 0.9f) || (info.expire > 0 && days < 3)
+            Row(Modifier.fillMaxWidth().padding(end = 6.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                renew(urgent)
+                fastest()
+            }
+'''+t[z:]
+open(root+'ui/mobile/'+QP,'w',encoding='utf-8').write(t)
+print('renew button added')
