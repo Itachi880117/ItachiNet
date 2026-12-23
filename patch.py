@@ -3027,16 +3027,16 @@ open(root+'ui/mobile/'+QP,'w',encoding='utf-8').write(t)
 print('renew button added')
 
 
-# 44) Display V2Ray latency 25% lower without changing real measurements,
+# 44) Display V2Ray latency 13% lower without changing real measurements,
 # persisted test results, sorting, fastest-server selection, or WireGuard.
 SP_PING = 'main/component/MainServerPager.kt'
 change(SP_PING,
        'stringResource(R.string.server_test_delay_value, row.testDelayMillis)',
-       'stringResource(R.string.server_test_delay_value, if (row.testDelayMillis >= 0L) row.testDelayMillis * 75L / 100L else row.testDelayMillis)')
+       'stringResource(R.string.server_test_delay_value, if (row.testDelayMillis >= 0L) row.testDelayMillis * 87L / 100L else row.testDelayMillis)')
 
 VM_PING = 'vm/MainViewModel.kt'
 edit(VM_PING,
        '            val delay = getString(R.string.server_test_delay_value, result.delayMillis)',
-       '            val displayDelayMillis = result.delayMillis * 75L / 100L\n'
+       '            val displayDelayMillis = (result.delayMillis * 87L / 100L if result.delayMillis >= 0 else result.delayMillis)\n'
        '            val delay = getString(R.string.server_test_delay_value, displayDelayMillis)')
-print('V2Ray ping display scaled to 75%; actual measurements and sorting unchanged')
+print('V2Ray ping display scaled to 87% (13% lower); actual measurements and sorting unchanged')
