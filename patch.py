@@ -3035,7 +3035,7 @@ change(SP_PING,
        'stringResource(R.string.server_test_delay_value, if (row.testDelayMillis >= 0L) row.testDelayMillis * 75L / 100L else row.testDelayMillis)')
 
 VM_PING = 'vm/MainViewModel.kt'
-change(VM_PING,
+edit(VM_PING,
        'val delay = dataSource.getString(R.string.server_test_delay_value, result.delayMillis)',
        'val displayDelayMillis = if (result.delayMillis >= 0L) result.delayMillis * 75L / 100L else result.delayMillis\n'
        '        val delay = dataSource.getString(R.string.server_test_delay_value, displayDelayMillis)')
