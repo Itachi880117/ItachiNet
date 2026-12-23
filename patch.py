@@ -2767,3 +2767,174 @@ one('        nav(MainDestination.Subscriptions)\n        Column(','        Colum
 one('        nav(MainDestination.Settings)\n    }\n','        nav(MainDestination.Settings)\n    }\n    }\n')
 open(BB,'w',encoding='utf-8').write(t)
 print('separate round subscriptions button')
+
+# 37) light theme (white and red) with a sun / moon button in the top bar
+W_='androidx.compose.ui.graphics.Color'
+def change(path,old,new,count=1):
+    edit('ui/mobile/'+path,old,new,count)
+def add_imports(path,*lines):
+    t=open(root+'ui/mobile/'+path,encoding='utf-8').read()
+    for l in lines:
+        if f'import {l}\n' not in t:
+            t=t.replace('import ',f'import {l}\nimport ',1)
+    open(root+'ui/mobile/'+path,'w',encoding='utf-8').write(t)
+TH='compose/Theme.kt'
+change(TH,'private val DarkColor = darkColorScheme(','''// Saved choice; every place that reads it redraws by itself.
+var karasuLight by mutableStateOf(MmkvManager.decodeSettingsBool("karasu_light", false))
+    private set
+
+fun toggleKarasuTheme() {
+    karasuLight = !karasuLight
+    MmkvManager.encodeSettings("karasu_light", karasuLight)
+}
+
+private val KarasuLightColor = LightColor.copy(
+    primary = Color(0xFFD7192A), onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFDAD8), onPrimaryContainer = Color(0xFF410006),
+    secondary = Color(0xFFB3121F), secondaryContainer = Color(0xFFFFDAD8), onSecondaryContainer = Color(0xFF410006),
+    background = Color.Transparent, surface = Color(0xFFFFFFFF), surfaceTint = Color(0xFFD7192A),
+    onSurface = Color(0xFF1F1416), onBackground = Color(0xFF1F1416), onSurfaceVariant = Color(0xFF6B5558),
+    surfaceContainerLow = Color(0xFFFFF5F5), surfaceContainer = Color(0xFFFFF0F1),
+    surfaceContainerHigh = Color(0xFFFFEBEC), surfaceContainerHighest = Color(0xFFFFE4E6),
+    outlineVariant = Color(0x33D7192A)
+)
+
+private val DarkColor = darkColorScheme(''')
+change(TH,'darkTheme -> DarkColor\n        else -> LightColor','!karasuLight -> DarkColor\n        else -> KarasuLightColor')
+change(TH,'isAppearanceLightStatusBars = !darkTheme','isAppearanceLightStatusBars = karasuLight')
+change(TH,'isAppearanceLightNavigationBars = !darkTheme','isAppearanceLightNavigationBars = karasuLight')
+change(TH,'LocalDarkTheme provides darkTheme,','LocalDarkTheme provides !karasuLight,')
+# page background and its crows
+change(TH,'listOf(Color(0x99E0182D), Color(0x447A0A18), Color.Transparent),',
+       'if (karasuLight) listOf(Color(0x40E0182D), Color(0x18E0182D), Color.Transparent)\n        else listOf(Color(0x99E0182D), Color(0x447A0A18), Color.Transparent),')
+change(TH,'drawRect(Color(0xFF08080C))','drawRect(if (karasuLight) Color(0xFFFFF9F9) else Color(0xFF08080C))\n        val ink = if (karasuLight) Color(0x40B3121F) else Color.Black')
+change(TH,'drawPath(crow, Color.Black)\n                withTransform','drawPath(crow, ink)\n                withTransform')
+change(TH,'{ drawPath(wing, Color.Black) }','{ drawPath(wing, ink) }')
+# glass panels
+change(TH,'.background(Brush.verticalGradient(listOf(Color(0xCC3A3641), Color(0xB81A181F))))',
+       '.background(Brush.verticalGradient(\n        if (karasuLight) listOf(Color(0xF2FFFFFF), Color(0xE6FFEDEE)) else listOf(Color(0xCC3A3641), Color(0xB81A181F))))')
+change(TH,'.border(1.dp, Brush.verticalGradient(listOf(Color(0x73FFFFFF), Color(0x12FFFFFF), Color(0x30FFFFFF))), shape)',
+       '.border(1.dp, Brush.verticalGradient(\n        if (karasuLight) listOf(Color(0x66D7192A), Color(0x33D7192A), Color(0x44D7192A))\n        else listOf(Color(0x73FFFFFF), Color(0x12FFFFFF), Color(0x30FFFFFF))), shape)')
+# server and WireGuard cards
+change(TH,'else listOf(Color(0xFF1E060A), Color(0xFF551019), Color(0xFF1E060A))))',
+       'else if (karasuLight) listOf(Color(0xFFFFFFFF), Color(0xFFFFE9EB), Color(0xFFFFFFFF))\n            else listOf(Color(0xFF1E060A), Color(0xFF551019), Color(0xFF1E060A))))')
+change(TH,'}) { drawPath(crow, Color.Black) }','}) { drawPath(crow, if (karasuLight && !selected) Color(0x59B3121F) else Color.Black) }')
+add_imports(TH,'androidx.compose.runtime.mutableStateOf','androidx.compose.runtime.setValue')
+
+# selected card stays white text on crimson in both themes
+SPm='main/component/MainServerPager.kt'
+t=open(root+'ui/mobile/'+SPm,encoding='utf-8').read()
+i=t.index('private fun ServerListItem(');z=t.index('internal suspend fun PagerState.navigateToPageOptimized',i)
+body=t[i:z].rstrip()
+a=body.index('    Row(\n        modifier = Modifier\n')
+assert body.endswith('}')
+body=(body[:a]+'''    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.material3.LocalContentColor provides
+            if (isSelected) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
+    ) {
+'''+body[a:-1]+'    }\n}\n\n')
+open(root+'ui/mobile/'+SPm,'w',encoding='utf-8').write(t[:i]+body+t[z:])
+change('main/component/WireGuardPage.kt',f'textButtonColors(contentColor = {W_}.White)',
+       f'textButtonColors(contentColor = if (com.v2ray.ang.ui.mobile.compose.karasuLight) {W_}(0xFFB3121F) else {W_}.White)',2)
+change('main/component/QuickPanel.kt','Color(0x26FFFFFF)',
+       'Color(if (com.v2ray.ang.ui.mobile.compose.karasuLight) 0x26D7192A else 0x26FFFFFF)')
+
+# bottom bar and round button
+BM='main/component/MainBottomBar.kt'
+bar='Brush.horizontalGradient(listOf(Color(0xFF2A080E), Color(0xFF741420), Color(0xFF2A080E)))'
+change(BM,bar,'Brush.horizontalGradient(\n        if (com.v2ray.ang.ui.mobile.compose.karasuLight) listOf(Color(0xFFFFFFFF), Color(0xFFFFE3E6), Color(0xFFFFFFFF))\n        else listOf(Color(0xFF2A080E), Color(0xFF741420), Color(0xFF2A080E)))',2)
+change(BM,'tint = Color.White)','tint = if (com.v2ray.ang.ui.mobile.compose.karasuLight) Color(0xFFD7192A) else Color.White)')
+change(BM,'.border(1.dp, Color(0x26FFFFFF), CircleShape)','.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)')
+change(BM,'.border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(32.dp))','.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(32.dp))')
+change(BM,'}) { drawPath(crow, Color.Black) }','}) { drawPath(crow, if (com.v2ray.ang.ui.mobile.compose.karasuLight) Color(0x59B3121F) else Color.Black) }')
+
+# sun / moon button, before search
+TB='main/component/MainTopBar.kt'
+t=open(root+'ui/mobile/'+TB,encoding='utf-8').read()
+i=t.index('IconButton(onClick = { onSearchToggle(true) })')
+a=t.rfind('\n',0,i)+1
+pad=t[a:i]
+assert not pad.strip()
+btn=(pad+'IconButton(onClick = { com.v2ray.ang.ui.mobile.compose.toggleKarasuTheme() }) {\n'
+     +pad+'    androidx.compose.material3.Text(\n'
+     +pad+'        if (com.v2ray.ang.ui.mobile.compose.karasuLight) "\\u263E\\uFE0E" else "\\u2600\\uFE0E",\n'
+     +pad+'        style = androidx.compose.material3.MaterialTheme.typography.headlineSmall\n'
+     +pad+'    )\n'
+     +pad+'}\n')
+open(root+'ui/mobile/'+TB,'w',encoding='utf-8').write(t[:a]+btn+t[a:])
+print('light theme added')
+
+# 38) smaller cloud button (no floating, softer beat) so the bar is slimmer; drop "find selected"
+change(BM,'Modifier.size(width = 88.dp, height = 60.dp)','Modifier.size(width = 62.dp, height = 42.dp)')
+change(BM,'val beat = 1f + red.value * 0.07f * kotlin.math.sin(loop.value)','val beat = 1f + red.value * 0.03f * kotlin.math.sin(loop.value)')
+change(BM,'                translationY = 2.dp.toPx() * kotlin.math.sin(loop.value)\n','')
+change(BM,'val glow = red.value * (0.45f + 0.25f * kotlin.math.sin(loop.value))','val glow = red.value * (0.35f + 0.12f * kotlin.math.sin(loop.value))')
+change(BM,'Modifier.size(72.dp).clip(CircleShape)','Modifier.size(60.dp).clip(CircleShape)')
+change('main/component/MainImportMenu.kt','MainMoreMenuAction.UpdateSubscriptionsMore\n',
+       'MainMoreMenuAction.UpdateSubscriptionsMore,\n            MainMoreMenuAction.LocateSelected\n')
+print('smaller cloud, shorter menu')
+
+# 39) one flock for the whole bottom row: a crow leaving the bar shows up in the round button in step
+change(BM,'''
+            .background(Brush.horizontalGradient(
+        if (com.v2ray.ang.ui.mobile.compose.karasuLight) listOf(Color(0xFFFFFFFF), Color(0xFFFFE3E6), Color(0xFFFFFFFF))
+        else listOf(Color(0xFF2A080E), Color(0xFF741420), Color(0xFF2A080E))))''','')
+change(BM,'\n            .barCrows()','')
+change(BM,'.padding(horizontal = 16.dp, vertical = 8.dp),\n','.padding(horizontal = 16.dp, vertical = 8.dp)\n            .barCrows(),\n')
+t=open(root+'ui/mobile/'+BM,encoding='utf-8').read()
+t=t[:t.index('// Opaque red bar')]+r'''// Draws both backgrounds (round button and bar) and one shared flock flying left across them.
+// The crows are clipped to the two shapes, so they vanish in the gap and reappear in step.
+@Composable
+private fun Modifier.barCrows(): Modifier {
+    val crow = remember { PathParser().parsePathString(BAR_CROW).toPath() }
+    val time = rememberInfiniteTransition(label = "crows").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(14000, easing = LinearEasing)), label = "time")
+    return drawBehind {
+        val light = com.v2ray.ang.ui.mobile.compose.karasuLight
+        val colors = if (light) listOf(Color(0xFFFFFFFF), Color(0xFFFFE3E6), Color(0xFFFFFFFF))
+            else listOf(Color(0xFF2A080E), Color(0xFF741420), Color(0xFF2A080E))
+        val d = 60.dp.toPx()
+        val gap = 8.dp.toPx()
+        val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+        val circleLeft = if (rtl) size.width - d else 0f
+        val barLeft = if (rtl) 0f else d + gap
+        val barWidth = size.width - d - gap
+        val top = (size.height - d) / 2
+        val corner = androidx.compose.ui.geometry.CornerRadius(32.dp.toPx())
+
+        drawOval(Brush.horizontalGradient(colors, startX = circleLeft, endX = circleLeft + d),
+            topLeft = Offset(circleLeft, top), size = androidx.compose.ui.geometry.Size(d, d))
+        drawRoundRect(Brush.horizontalGradient(colors, startX = barLeft, endX = barLeft + barWidth),
+            topLeft = Offset(barLeft, 0f), size = androidx.compose.ui.geometry.Size(barWidth, size.height),
+            cornerRadius = corner)
+
+        val shapes = androidx.compose.ui.graphics.Path().apply {
+            addOval(androidx.compose.ui.geometry.Rect(circleLeft, top, circleLeft + d, top + d))
+            addRoundRect(androidx.compose.ui.geometry.RoundRect(barLeft, 0f, barLeft + barWidth, size.height, corner))
+        }
+        val t = time.value
+        val ink = if (light) Color(0x59B3121F) else Color.Black
+        androidx.compose.ui.graphics.drawscope.clipPath(shapes) {
+            for (i in 0 until 11) {
+                val speed = 1 + i % 3
+                val way = (i * 0.137f + t * speed) % 1f
+                val x = (1f - way) * (this@drawBehind.size.width + 60.dp.toPx()) - 30.dp.toPx()
+                val y = this@drawBehind.size.height * (0.08f + (i * 0.31f) % 0.7f)
+                val k = (13 + i % 4 * 4).dp.toPx() / 200f
+                val flap = 0.7f + 0.3f * kotlin.math.sin((t * 28 + i * 0.17f) * 6.2832f)
+                withTransform({
+                    translate(x, y)
+                    scale(k, k, pivot = Offset.Zero)
+                    scale(1f, flap, pivot = Offset(100f, 75f))
+                }) { drawPath(crow, ink) }
+            }
+        }
+    }
+}
+'''
+t=t.replace('this@drawBehind.size','full').replace('        androidx.compose.ui.graphics.drawscope.clipPath(shapes) {\n',
+    '        val full = size\n        clipPath(shapes) {\n')
+if 'import androidx.compose.ui.graphics.drawscope.clipPath\n' not in t:
+    t=t.replace('import ','import androidx.compose.ui.graphics.drawscope.clipPath\nimport ',1)
+open(root+'ui/mobile/'+BM,'w',encoding='utf-8').write(t)
+print('synced crows')
