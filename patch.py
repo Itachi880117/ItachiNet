@@ -1973,3 +1973,58 @@ for f in glob.glob(os.path.join(main,'java/**/*.kt'),recursive=True):
     if 'R.drawable.karasu_icon' in t:
         open(f,'w',encoding='utf-8').write(t.replace('R.drawable.karasu_icon','R.drawable.karasu_logo'))
 print('KarasuNet logo added')
+
+# 31) shorter three-dot menu; hide the empty Default group everywhere
+root=os.path.join(main,'java/com/v2ray/ang/')
+def edit(path,old,new,count=1):
+    t=open(root+path,encoding='utf-8').read()
+    assert t.count(old)==count, f'{path}: {old!r} found {t.count(old)} times'
+    open(root+path,'w',encoding='utf-8').write(t.replace(old,new))
+edit('ui/mobile/main/component/MainImportMenu.kt','items = MainMoreMenuAction.entries,','''items = MainMoreMenuAction.entries.filter {
+        it !in setOf(
+            MainMoreMenuAction.RestartService, MainMoreMenuAction.DeleteAll, MainMoreMenuAction.DeleteDuplicate,
+            MainMoreMenuAction.DeleteInvalid, MainMoreMenuAction.ExportAll, MainMoreMenuAction.UpdateSubscriptionsMore
+        )
+    },''')
+# Default stays in storage (manual configs live there) and shows only when it holds a config.
+shown='.filter { it.guid != com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID || MmkvManager.decodeServerList(it.guid).isNotEmpty() }'
+edit('vm/MainViewModel.kt','result += MmkvManager.decodeSubscriptions()\n','result += MmkvManager.decodeSubscriptions()'+shown+'\n')
+V='vm/SubscriptionsViewModel.kt'
+t=open(root+V,encoding='utf-8').read()
+assert t.count('subscriptions.toList()')>=3
+t=t.replace('MutableStateFlow(subscriptions.toList())','MutableStateFlow(subscriptions'+shown+')')
+t=t.replace('_subsFlow.value = subscriptions.toList()','_subsFlow.value = subscriptions'+shown)
+open(root+V,'w',encoding='utf-8').write(t)
+print('menu shortened, empty Default group hidden')
+
+# 32) Default is never updated; it only holds single configs and shows up when one is added
+DEF='com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID'
+edit('handler/AngConfigManager.kt','subscriptions.fold(SubscriptionUpdateResult()) { acc, subscription ->',
+     f'subscriptions.filter {{ it.guid != {DEF} }}.fold(SubscriptionUpdateResult()) {{ acc, subscription ->')
+edit('ui/mobile/main/component/MainScreen.kt','val groups = allGroups.filter { !MmkvManager.decodeSubscription(it.id)?.url.isNullOrBlank() }\n',
+     f'val groups = allGroups.filter {{ it.id == {DEF} || !MmkvManager.decodeSubscription(it.id)?.url.isNullOrBlank() }}\n')
+# Single configs (clipboard, QR, file) go to Default, so a subscription update cannot wipe them.
+edit('vm/MainViewModel.kt','configText, uiState.value.selectedGroupId, true',f'configText, {DEF}, true')
+edit('vm/MainViewModel.kt','        result += MmkvManager.decodeSubscriptions()',
+     f'''        if (MmkvManager.decodeSubscription({DEF}) == null && MmkvManager.decodeServerList({DEF}).isNotEmpty()) {{
+            MmkvManager.encodeSubscription({DEF}, SubscriptionItem().apply {{ remarks = "Default" }})
+        }}
+        result += MmkvManager.decodeSubscriptions()''')
+# Manually typed configs as well (only the "add" screen, the first match; editing keeps its group).
+A=root+'ui/mobile/main/MainActivity.kt'
+t=open(A,encoding='utf-8').read()
+old='putExtra("subscriptionId", mainViewModel.uiState.value.selectedGroupId)'
+assert t.count(old)==2
+open(A,'w',encoding='utf-8').write(t.replace(old,f'putExtra("subscriptionId", {DEF})',1))
+print('Default excluded from updates; single configs go there')
+
+# 33) when the last Default config is gone (deleted from any screen), rebuild the tabs without Default
+edit('vm/MainViewModel.kt','private fun updateGroupUi(groupId: String, servers: List<ServersCache>) {\n',
+     f'''private fun updateGroupUi(groupId: String, servers: List<ServersCache>) {{
+        if (groupId == {DEF} && MmkvManager.decodeServerList(groupId).isEmpty() &&
+            uiState.value.groups.any {{ it.id == groupId }}
+        ) {{
+            setupGroupTab(forceRefresh = true)
+        }}
+''')
+print('empty Default tab removed after delete')
