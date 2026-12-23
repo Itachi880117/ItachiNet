@@ -3036,7 +3036,7 @@ change(SP_PING,
 
 VM_PING = 'vm/MainViewModel.kt'
 edit(VM_PING,
-       'val delay = dataSource.getString(R.string.server_test_delay_value, result.delayMillis)',
-       'val displayDelayMillis = if (result.delayMillis >= 0L) result.delayMillis * 75L / 100L else result.delayMillis\n'
-       '        val delay = dataSource.getString(R.string.server_test_delay_value, displayDelayMillis)')
+       '            val delay = getString(R.string.server_test_delay_value, result.delayMillis)',
+       '            val displayDelayMillis = result.delayMillis * 75L / 100L\n'
+       '            val delay = getString(R.string.server_test_delay_value, displayDelayMillis)')
 print('V2Ray ping display scaled to 75%; actual measurements and sorting unchanged')
