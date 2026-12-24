@@ -3055,25 +3055,163 @@ open(BBX,'w',encoding='utf-8').write(t)
 print('matte black bottom bar, white crows')
 
 
-# 47) live ping: test all servers when the list opens, then every 10 seconds while the app is on screen
-QP=root+'ui/mobile/main/component/QuickPanel.kt'
-t=open(QP,encoding='utf-8').read()
-mark='var busy by remember { mutableStateOf(false) }'
-assert t.count(mark)==1, 'live ping: QuickPanel changed'
-t=t.replace(mark,mark+'''
-    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
-    androidx.compose.runtime.LaunchedEffect(groupId, state.rows.size, owner) {
-        if (state.rows.isNotEmpty()) owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            while (true) {
-                delay(1500)
-                if (!busy) onAction(MainAction.TestRealAllServers)
-                delay(10000)
-                // do not restart a test that is still running (waits up to 20 more seconds)
-                var extra = 0
-                while (extra++ < 20 && vm.serverGroupState(groupId).value.rows.any { it.testDelayMillis == 0L }) delay(1000)
-            }
+# 47) favourite servers: a star on every card, favourites stay on top and survive subscription updates
+RES=root.split('/java/')[0]+'/res/drawable/'
+STAR='M12,3L14.6,8.9L21,9.5L16.2,13.8L17.6,20.1L12,16.8L6.4,20.1L7.8,13.8L3,9.5L9.4,8.9Z'
+for name,paint in (('on','android:fillColor="#FFFFFFFF"'),
+                   ('off','android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineJoin="round"')):
+    open(RES+f'ic_karasu_star_{name}.xml','w',encoding='utf-8').write(
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" '
+        f'android:viewportWidth="24" android:viewportHeight="24"><path android:pathData="{STAR}" {paint}/></vector>\n')
+t=open(root+SP,encoding='utf-8').read()
+def put(old,new):
+    global t
+    assert t.count(old)==1, f'favourites: {old!r} not found'
+    t=t.replace(old,new)
+put('rows = groupState.rows.filter { it.profile.configType != com.v2ray.ang.enums.EConfigType.WIREGUARD },','sourceRows = groupState.rows.filter { it.profile.configType != com.v2ray.ang.enums.EConfigType.WIREGUARD },')
+put('''private fun ServerListPage(
+    rows: List<ServerRowUiModel>,''','''private fun ServerListPage(
+    sourceRows: List<ServerRowUiModel>,''')
+put('''    fun move(from: Any?, to: Any?) {''','''    val favourites = KarasuFav.match(sourceRows)
+    val rows = androidx.compose.runtime.remember(sourceRows, favourites) {
+        sourceRows.sortedByDescending { it.guid in favourites }
+    }
+    androidx.compose.runtime.SideEffect {
+        sourceRows.forEach { row ->
+            KarasuFav.shown[row.guid] = row.guid in favourites
+            KarasuFav.alone[row.guid] = sourceRows.count { KarasuFav.base(it) == KarasuFav.base(row) } == 1
         }
-    }''')
-t=t.replace('import ','import androidx.lifecycle.repeatOnLifecycle\nimport ',1)
-open(QP,'w',encoding='utf-8').write(t)
-print('live ping every 10 seconds')
+    }
+
+    fun move(from: Any?, to: Any?) {''')
+i=t.index('private fun ServerListItem(')
+a=t.index('if (doubleColumnDisplay) {',i)
+t=t[:a]+'''val starred = KarasuFav.shown[row.guid] == true
+                IconButton(onClick = { KarasuFav.toggle(row) }, Modifier.size(36.dp)) {
+                    Icon(
+                        painterResource(if (starred) R.drawable.ic_karasu_star_on else R.drawable.ic_karasu_star_off),
+                        "Favorite",
+                        Modifier.size(24.dp),
+                        tint = if (starred) androidx.compose.ui.graphics.Color(0xFFFFC53D) else androidx.compose.material3.LocalContentColor.current
+                    )
+                }
+                '''+t[a:]
+t=t.replace('.crowCard(isSelected)\n','''.crowCard(isSelected)
+            .then(
+                if (!isSelected && KarasuFav.shown[row.guid] == true)
+                    Modifier.border(1.dp, androidx.compose.ui.graphics.Color(0x99FFC53D), androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
+                else Modifier
+            )
+''')
+t+='''
+private object KarasuFav {
+    private val store by lazy { com.tencent.mmkv.MMKV.mmkvWithID("karasu_favorites") }
+    private val saved by lazy {
+        androidx.compose.runtime.mutableStateOf(store.decodeStringSet("keys")?.toSet() ?: emptySet())
+    }
+    val shown = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+    val alone = HashMap<String, Boolean>()
+
+    fun base(row: ServerRowUiModel): String = row.profile.let {
+        "${it.configType}|${it.server}|${it.serverPort}|${it.network}|${it.security}"
+    }
+
+    private fun full(row: ServerRowUiModel) = base(row) + "\\\\n" + row.remarks
+
+    // same name and address first; if only the name changed, the address alone is enough when it is unique
+    fun match(rows: List<ServerRowUiModel>): Set<String> {
+        val keys = saved.value
+        val bases = keys.map { it.substringBefore("\\\\n") }.toSet()
+        val count = rows.groupingBy { base(it) }.eachCount()
+        return rows.filter { full(it) in keys || (base(it) in bases && count[base(it)] == 1) }
+            .map { it.guid }.toSet()
+    }
+
+    fun toggle(row: ServerRowUiModel) {
+        val next = if (shown[row.guid] == true)
+            saved.value.filterNot { it == full(row) || (alone[row.guid] == true && it.substringBefore("\\\\n") == base(row)) }.toSet()
+        else saved.value + full(row)
+        saved.value = next
+        store.encode("keys", next)
+    }
+}
+'''
+open(root+SP,'w',encoding='utf-8').write(t)
+print('favourite servers added')
+
+
+# 48) entrance animation: only when the app starts
+CDIR=root+'ui/mobile/main/component/'
+open(CDIR+'KarasuEnter.kt','w',encoding='utf-8').write('''package com.v2ray.ang.ui.mobile.main.component
+
+import androidx.compose.animation.core.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
+
+internal object KarasuEntrance {
+    private var start = 0L
+    val order = HashMap<String, Int>()
+    fun active(): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (start == 0L) start = now
+        return now - start < 1200L
+    }
+}
+
+@Composable
+internal fun Modifier.karasuEnter(delayMs: Int, from: Int): Modifier {
+    val run = remember { KarasuEntrance.active() }
+    if (!run) return this
+    val p = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { p.animateTo(1f, tween(450, delayMs, FastOutSlowInEasing)) }
+    return this.graphicsLayer {
+        alpha = p.value
+        translationY = (1f - p.value) * from * 60.dp.toPx()
+    }
+}
+
+@Composable
+internal fun Modifier.karasuBurst(): Modifier {
+    val run = remember { KarasuEntrance.active() }
+    if (!run) return this
+    val p = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { p.animateTo(1f, tween(1300, easing = LinearEasing)) }
+    return this.drawWithContent {
+        drawContent()
+        val t = p.value
+        if (t < 1f) for (i in 0 until 16) {
+            val side = if (i % 2 == 0) -1f else 1f
+            val x = size.width / 2f + side * size.width * (0.05f + (i % 5) * 0.06f + t * 0.45f)
+            val y = size.height * (1.05f + (i % 4) * 0.07f) - t * size.height * (1.3f + (i % 3) * 0.15f)
+            val w = (10 + (i % 4) * 4).dp.toPx()
+            val flap = kotlin.math.sin(t * 38f + i) * w * 0.55f
+            val crow = Path().apply {
+                moveTo(x - w, y - flap)
+                quadraticBezierTo(x - w * 0.4f, y - w * 0.25f, x, y)
+                quadraticBezierTo(x + w * 0.4f, y - w * 0.25f, x + w, y - flap)
+                quadraticBezierTo(x + w * 0.35f, y + w * 0.15f, x, y + w * 0.35f)
+                quadraticBezierTo(x - w * 0.35f, y + w * 0.15f, x - w, y - flap)
+                close()
+            }
+            drawPath(crow, Color.Black.copy(alpha = 1f - t * t))
+        }
+    }
+}
+''')
+def add(name,old,new):
+    f=CDIR+name
+    s=open(f,encoding='utf-8').read()
+    assert old in s, f'entrance: {old!r} not found in {name}'
+    open(f,'w',encoding='utf-8').write(s.replace(old,new))
+add('MainServerPager.kt','{ _, row ->\n','{ index, row ->\n                KarasuEntrance.order[row.guid] = index.coerceAtMost(6)\n')
+add('MainServerPager.kt','.height(IntrinsicSize.Min)','.karasuEnter(150 + 90 * (KarasuEntrance.order[row.guid] ?: 0), 1)\n            .height(IntrinsicSize.Min)')
+add('MainServerPager.kt','.verticalScrollbar(listState)','.verticalScrollbar(listState)\n                .karasuBurst()')
+add('QuickPanel.kt','Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)','Column(Modifier.fillMaxWidth().karasuEnter(0, -1).padding(horizontal = 12.dp, vertical = 4.dp)')
+add('QuickPanel.kt','Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),','Row(Modifier.fillMaxWidth().karasuEnter(0, -1).padding(horizontal = 12.dp),')
+add('MainBottomBar.kt','.padding(horizontal = 16.dp, vertical = 8.dp)\n            .barCrows(),','.karasuEnter(700, 1)\n            .padding(horizontal = 16.dp, vertical = 8.dp)\n            .barCrows(),')
+print('entrance animation added')
